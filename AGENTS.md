@@ -1,4 +1,4 @@
-# CLAUDE.md
+# AGENTS.md
 
 ZAN (Anchorage ARTCC) website: one repo holding two independent npm apps. There is no
 workspace or monorepo tooling, so run npm commands inside `api/` or `site/`. See README.md
@@ -8,7 +8,7 @@ for setup and env vars.
 
 - `api/`: Express 5 ES modules, entry point `index.js` (port `PORT`, default 4000).
   - `routes/`: one file per feature (auth, roster, apply, events, feedback, files, admin,
-    weather).
+    weather, online).
   - `middleware/auth.js`: session/role checks. `utils/`: eligibility, roles, VATUSA role
     sync, session, validation.
   - `db.js`: SQLite via `better-sqlite3` on `zan.db`. Tables are created inline with
@@ -16,7 +16,7 @@ for setup and env vars.
     here and must be safe to run against an existing database.
   - `scripts/import-legacy-files.js`: re-runnable load of the old site's documents; run it
     once per environment from `/app` in the api pod.
-  - Tests: `node --test` (`npm test`), colocated as `utils/*.test.js`.
+  - Tests: `node --test` (`npm test`), colocated as `routes/*.test.js` and `utils/*.test.js`.
 - `site/`: React 19 + Vite SPA, JSX (not TypeScript), Tailwind 3. Pages are in
   `src/pages/`; shared pieces are in `src/components`, `src/context`, `src/hooks` and
   `src/utils`. `npm run lint` runs ESLint.
