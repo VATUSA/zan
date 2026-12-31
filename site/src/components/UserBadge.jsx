@@ -1,108 +1,64 @@
-// Account badges. The corner shows the member's ZAN role if they have one, otherwise their
-// VATSIM rating - never both. If they have neither, the corner is left out.
-//
-// Class names are written out in full (not built from strings) so Tailwind can see them.
-const TONES = {
-  gold: {
-    bar: 'bg-gold',
-    text: 'text-gold',
-    tile: 'bg-gold/15',
-    stub: 'bg-gold/[0.08]',
-    solid: 'bg-gold text-navy',
-  },
-  purple: {
-    bar: 'bg-purple',
-    text: 'text-purple',
-    tile: 'bg-purple/15',
-    stub: 'bg-purple/[0.08]',
-    solid: 'bg-purple text-navy',
-  },
-  teal: {
-    bar: 'bg-teal',
-    text: 'text-teal',
-    tile: 'bg-teal/15',
-    stub: 'bg-teal/[0.07]',
-    solid: 'bg-teal text-navy',
-  },
-}
+import { describeRole } from '../utils/roles'
+import { toneForRole } from '../utils/tones'
 
-const ROLE_TONE = {
-  ATM: 'gold',
-  DATM: 'gold',
-  TA: 'teal',
-  INS: 'teal',
-  MTR: 'teal',
-  WM: 'purple',
-  EC: 'purple',
-  FE: 'purple',
-}
+// Account badges, laid out like an airport ID: who you are, your rating, and a colour band that
+// tells you what you do at ZAN (colours are in utils/tones.js).
+const toneFor = (user) => toneForRole(user.zanRole)
 
-function getBadgeInfo(user) {
-  if (user.zanRole) {
-    return { code: user.zanRole, kind: 'Role', tone: TONES[ROLE_TONE[user.zanRole] ?? 'gold'], isRole: true }
-  }
-  if (user.rating) {
-    return { code: user.rating, kind: 'Rating', tone: TONES.teal, isRole: false }
-  }
-  return null
-}
-
-function getInitials(name) {
-  const parts = (name || '').trim().split(/\s+/).filter(Boolean)
-  if (parts.length === 0) return '?'
-  if (parts.length === 1) return parts[0].charAt(0).toUpperCase()
-  return (parts[0].charAt(0) + parts[parts.length - 1].charAt(0)).toUpperCase()
-}
-
-// Compact version for the navbar: name and CID on a dark panel, role or rating on the end.
+// Navbar version: rating, name and role in one rectangle.
 function UserBadge({ user }) {
-  const info = getBadgeInfo(user)
+  const tone = toneFor(user)
+  const role = describeRole(user)
 
   return (
     <span
-      className="flex items-stretch rounded-xl overflow-hidden bg-[#0A1330] border border-white/15 text-left"
-      aria-label={`${user.name}, CID ${user.cid}${info ? `, ${info.kind.toLowerCase()} ${info.code}` : ''}`}
+      className="relative flex items-stretch rounded-[3px] overflow-hidden bg-[#0D1838] border border-white/20 text-left"
+      aria-label={`Account: ${user.name}, ${user.rating ? `rating ${user.rating}, ` : ''}${role}`}
     >
-      <span className="flex flex-col justify-center gap-0.5 px-3 py-1.5 leading-tight">
-        <span className="font-extrabold text-[13.5px] text-ink">{user.name}</span>
-        <span className="font-mono text-[11px] font-semibold text-muted2">{user.cid}</span>
-      </span>
-      {info && (
-        <span
-          className={`grid place-items-center px-3 font-black text-[13.5px] tracking-wide ${
-            info.isRole ? info.tone.solid : `${info.tone.tile} ${info.tone.text}`
-          }`}
-        >
-          {info.code}
+      {user.rating && (
+        <span className="grid place-items-center min-w-[50px] px-2.5 pb-[3px] border-r border-white/20 display text-[25px] text-ink">
+          {user.rating}
         </span>
       )}
+      <span className="flex flex-col justify-center pl-3 pr-9 pt-2 pb-[11px] leading-none">
+        <span className="font-extrabold text-[14px] text-ink whitespace-nowrap max-w-[190px] truncate leading-tight">{user.name}</span>
+        <span className={`mt-1 font-mono font-medium text-[10.5px] uppercase tracking-[0.1em] whitespace-nowrap ${tone.text}`}>{role}</span>
+      </span>
+      <svg className="absolute right-3 top-1/2 -translate-y-1/2 w-2.5 text-muted2" viewBox="0 0 12 8" fill="none" aria-hidden="true">
+        <path d="M1 1.5L6 6.5L11 1.5" stroke="currentColor" strokeWidth="1.8" />
+      </svg>
+      <span className={`absolute inset-x-0 bottom-0 h-[3px] ${tone.band}`} aria-hidden="true" />
     </span>
   )
 }
 
-// Full ID-card version, for the profile page.
+// Full card, for the profile page and the phone menu.
 export function UserIdCard({ user }) {
-  const info = getBadgeInfo(user)
-  const tone = info ? info.tone : TONES.teal
+  const tone = toneFor(user)
 
   return (
-    <div className="flex items-stretch w-full max-w-[360px] rounded-[18px] overflow-hidden bg-gradient-to-br from-[#13224D] to-[#0A1330] border border-white/10 shadow-[0_10px_26px_rgba(0,0,0,0.35)]">
-      <span className={`flex-none w-1.5 ${tone.bar}`} />
-      <div className="flex-1 min-w-0 flex items-center gap-3.5 px-4 py-3.5">
-        <span className={`flex-none w-[46px] h-[46px] rounded-[14px] grid place-items-center font-extrabold text-base ${tone.tile} ${tone.text}`}>
-          {getInitials(user.name)}
-        </span>
-        <div className="min-w-0 leading-tight">
-          <div className="font-extrabold text-base break-words">{user.name}</div>
-          <div className="mt-1 font-mono text-[12.5px] font-semibold text-muted2">CID {user.cid}</div>
-        </div>
+    <div className="w-full max-w-[400px] rounded-[4px] overflow-hidden bg-[#0D1838] border border-white/20 text-ink">
+      <div className="flex items-center gap-2.5 px-4 py-2.5 border-b border-white/15">
+        <img src="/ZAN-ARTCC-logo.png" alt="" className="w-6 h-6" />
+        <span className="eyebrow text-muted">Anchorage ARTCC</span>
+        <span className="ml-auto eyebrow text-muted2">ZAN</span>
       </div>
-      {info && (
-        <div className={`flex-none w-[82px] flex flex-col items-center justify-center gap-1 border-l border-dashed border-white/20 ${tone.stub}`}>
-          <span className={`font-black text-2xl tracking-wide leading-none ${tone.text}`}>{info.code}</span>
-          <span className="text-[9.5px] font-extrabold uppercase tracking-[0.16em] text-muted2">{info.kind}</span>
+      <div className="flex items-stretch">
+        <div className="flex-1 min-w-0 px-4 py-4">
+          <div className="display text-[30px] break-words">{user.name}</div>
+          <div className="mt-2.5 font-mono text-[12.5px] text-muted2">CID {user.cid}</div>
         </div>
-      )}
+        {user.rating && (
+          <div className="flex-none w-[92px] flex flex-col items-center justify-center border-l border-white/15">
+            <span className="display text-[40px]">{user.rating}</span>
+            <span className="mt-1.5 eyebrow text-muted2 !text-[9.5px]">Rating</span>
+          </div>
+        )}
+      </div>
+      <div className={`flex items-center justify-between gap-3 px-4 py-2 text-navy ${tone.band}`}>
+        <span className="display text-[21px]">{describeRole(user)}</span>
+        {user.zanRole && <span className="font-mono font-medium text-[13px]">{user.zanRole}</span>}
+      </div>
     </div>
   )
 }

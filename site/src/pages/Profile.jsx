@@ -1,134 +1,208 @@
-import { useState, useEffect } from 'react'
+import { useEffect, useState } from 'react'
+import { Link } from 'react-router-dom'
 import Navbar from '../components/Navbar'
 import Footer from '../components/Footer'
-import { UserIdCard } from '../components/UserBadge'
+import { ApplicationStatus } from '../components/ApplicationStatus'
+import { BigStrip } from '../components/BigStrip'
+import { CertificationTile } from '../components/CertificationTile'
+import { FeedbackEntry } from '../components/FeedbackEntry'
+import { SignInPrompt } from '../components/SignInPrompt'
+import { BUTTON, Empty, Notice, PRIMARY, Section } from '../components/ui'
 import { useAuth } from '../context/AuthContext'
-import { Link } from 'react-router-dom'
+import { useMyApplication } from '../hooks/useMyApplication'
+import { useOnline } from '../hooks/useOnline'
+import { useRoster } from '../hooks/useRoster'
+import { DISCORD_INVITE } from '../lib/links'
 import { apiGet } from '../utils/api'
+import { CERTIFICATIONS } from '../utils/certifications'
+import { canApplyToVisit, roleName } from '../utils/roles'
 
 function Profile() {
-  const { user } = useAuth()
-  const [myFeedback, setMyFeedback] = useState([])
-  const [feedbackError, setFeedbackError] = useState(null)
-
-  useEffect(() => {
-    if (!user) return
-    apiGet('/api/feedback/about-me')
-      .then(setMyFeedback)
-      .catch(() => setFeedbackError('Could not load feedback'))
-  }, [user])
-
-  if (!user) {
-    return (
-      <div className="min-h-screen bg-navy text-ink font-mulish">
-        <Navbar />
-        <div className="max-w-[720px] mx-auto px-6 sm:px-10 py-16 sm:py-24 text-center">
-          <p className="text-muted">Log in with VATSIM to view your profile.</p>
-        </div>
-        <Footer />
-      </div>
-    )
-  }
+  const { user, loading } = useAuth()
 
   return (
-    <div className="min-h-screen bg-navy text-ink font-mulish">
+    <div className="min-h-screen flex flex-col bg-navy text-ink font-mulish">
       <Navbar />
-
-      <div className="max-w-[840px] mx-auto px-6 sm:px-10 py-10 sm:py-16">
-        <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight mb-2">My Profile</h1>
-        <p className="text-muted mb-10">Your VATSIM and ZAN membership details.</p>
-
-        <div className="rounded-2xl bg-white/[0.04] p-5 sm:p-8 mb-6">
-          <div className="mb-8">
-            <UserIdCard user={user} />
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
-            <ProfileField label="Rating" value={user.rating} />
-            <ProfileField label="Division" value={user.division} />
-            <ProfileField label="Email" value={user.email} />
-            <ProfileField label="ZAN Role" value={user.zanRole ?? 'None'} />
-            <ProfileField label="ZAN Visitor Status" value={user.isZanVisitor ? 'Visiting' : 'Not visiting'} />
-          </div>
-        </div>
-
-        {/* Discord roles are handled by the VATUSA bot (configured for ZAN in
-            VATUSA/discord-bot-v3-config). Members link Discord on their VATUSA profile, and the
-            bot applies their ZAN roles - this just sends them to the right place. */}
-        <div className="rounded-2xl bg-white/[0.04] p-5 sm:p-6 mb-6">
-          <div className="text-xs font-semibold text-muted2 uppercase tracking-wide mb-2">Discord roles</div>
-          <p className="text-sm text-muted leading-relaxed">
-            Your ZAN Discord roles come from your VATUSA account. Link your Discord on your VATUSA
-            profile, then press the blue <span className="font-bold text-ink">Sync</span> button there to
-            get your roles straight away.
-          </p>
-          <a
-            href="https://www.vatusa.net/my/profile"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="mt-4 inline-flex w-full sm:w-auto justify-center items-center gap-2 px-6 py-3 rounded-full bg-gold hover:bg-goldLight text-navy font-bold text-sm"
-          >
-            Link &amp; sync Discord on VATUSA <span aria-hidden="true">↗</span>
-          </a>
-        </div>
-
-        {/* TEMP: Hours and Training Notes still need real data sources
-            (VATSIM connect-time stats, an instructor notes table). */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-6">
-          <div className="rounded-2xl bg-white/[0.04] p-6">
-            <div className="text-xs font-semibold text-muted2 uppercase tracking-wide mb-2">Hours this quarter</div>
-            <div className="text-3xl font-extrabold text-gold">—</div>
-            <div className="text-xs text-muted3 mt-1">Coming soon</div>
-          </div>
-          <div className="rounded-2xl bg-white/[0.04] p-6">
-            <div className="text-xs font-semibold text-muted2 uppercase tracking-wide mb-2">Training notes</div>
-            <div className="text-sm text-muted3 mt-1">None yet</div>
-          </div>
-        </div>
-
-        <div className="rounded-2xl bg-white/[0.04] p-6 mb-6">
-          <div className="text-xs font-semibold text-muted2 uppercase tracking-wide mb-3">Feedback about you</div>
-          {feedbackError && <p className="text-sm text-red-400">{feedbackError}</p>}
-          {!feedbackError && myFeedback.length === 0 && (
-            <p className="text-sm text-muted3">No reviewed feedback yet.</p>
-          )}
-          <div className="space-y-3">
-            {myFeedback.map((f) => (
-              <div key={f.id} className="rounded-xl bg-white/[0.03] border border-white/5 p-4">
-                <div className="flex justify-between text-sm">
-                  <span className="font-semibold text-gold">{f.rating}</span>
-                  <span className="text-muted3">{new Date(f.created_at).toLocaleDateString()}</span>
-                </div>
-                {f.position && <div className="text-sm text-muted2 mt-1">{f.position}</div>}
-                {f.comments && <p className="text-sm mt-2">{f.comments}</p>}
-              </div>
-            ))}
-          </div>
-        </div>
-
-        {!user.isZanVisitor && (
-          <div className="rounded-2xl bg-gold/10 border border-gold/30 p-6">
-            <p className="text-sm text-ink">
-              You're not currently visiting ZAN.{' '}
-              <Link to="/apply" className="text-gold font-bold hover:underline">Apply to visit →</Link>
-            </p>
+      <main className="flex-1 w-full max-w-[1320px] mx-auto px-6 sm:px-10 pt-4 sm:pt-6 pb-20">
+        {user && <SignedIn user={user} />}
+        {!user && loading && <Empty>Loading your profile...</Empty>}
+        {!user && !loading && (
+          <div className="pt-4 sm:pt-6">
+            <SignInPrompt title="Your profile">
+              Log in with VATSIM to see your certifications, your feedback and how to get your Discord roles.
+            </SignInPrompt>
           </div>
         )}
-      </div>
-
+      </main>
       <Footer />
     </div>
   )
 }
 
-function ProfileField({ label, value }) {
+function SignedIn({ user }) {
+  const { roster, loading, error } = useRoster()
+  const { controllers } = useOnline()
+  const { feedback, failed } = useFeedbackAboutMe(user.cid)
+  const { application } = useMyApplication(user.cid)
+  const member = roster.find((m) => m.cid === user.cid)
+
+  // Someone with no link to ZAN yet. Wait for the roster before deciding, because a login from
+  // before they joined still says they aren't a member.
+  const isGuest = !loading && !error && !member && !user.zanRole && canApplyToVisit(user)
+  // Keep the initials box in place while the roster loads if we expect to fill it.
+  const initials = member?.initials ?? (loading && !canApplyToVisit(user) ? '' : null)
+
+  let facts = [member?.membership === 'home' ? 'Home controller' : 'Visiting controller', ...(member?.roles ?? []).map(roleName)]
+  if (!member) {
+    facts = [user.zanRole ? roleName(user.zanRole) : isGuest ? 'Not on the ZAN roster' : 'ZAN member']
+  }
+
   return (
-    <div>
-      <div className="text-xs font-semibold text-muted2 mb-1 uppercase tracking-wide">{label}</div>
-      <div className="rounded-xl bg-white/[0.04] border border-white/10 px-4 py-3 text-ink break-words">
-        {value}
+    <>
+      <BigStrip
+        name={member ? `${member.fname} ${member.lname}` : user.name}
+        cid={user.cid}
+        initials={initials}
+        rating={member?.rating ?? user.rating}
+        role={member?.role ?? user.zanRole}
+        facts={facts}
+        inactive={member?.status === 'inactive'}
+        online={controllers?.find((c) => c.cid === user.cid)}
+      />
+
+      {isGuest && application && (
+        <section className="mt-12 sm:mt-16">
+          <div className="mb-5 flex flex-wrap items-end justify-between gap-x-8 gap-y-2">
+            <h2 className="display text-[clamp(30px,3.6vw,42px)]">Your visiting application</h2>
+            <Link to="/apply" className="font-bold text-[14.5px] underline underline-offset-[6px] decoration-white/30 hover:decoration-gold">Open it</Link>
+          </div>
+          <ApplicationStatus application={application} />
+        </section>
+      )}
+
+      {isGuest && application === null && (
+        <section className="mt-[5px] rounded-[3px] bg-gold text-navy px-9 sm:px-14 py-8 sm:py-10 flex flex-col md:flex-row md:items-end justify-between gap-6">
+          <div>
+            <h2 className="display text-[clamp(34px,4.6vw,60px)]">Come and control Alaska</h2>
+            <p className="mt-3 max-w-[52ch] text-[16.5px] font-semibold leading-relaxed">
+              VATUSA home controllers rated S3 or above can already control here. Apply to visit if you want a Tier 2
+              endorsement.
+            </p>
+          </div>
+          <Link to="/apply" className={`${BUTTON} self-start md:self-auto !px-7 !py-3.5 bg-navy text-ink hover:bg-[#13224D] whitespace-nowrap`}>Apply to visit</Link>
+        </section>
+      )}
+
+      {isGuest && !failed && !feedback?.length ? (
+        // Nothing of theirs to show yet, so the two useful sections share the width
+        <div className="mt-12 sm:mt-16 grid gap-x-16 gap-y-14 md:grid-cols-2">
+          <Discord />
+          <Details user={user} />
+        </div>
+      ) : (
+        <div className="mt-12 sm:mt-16 grid gap-x-16 gap-y-14 lg:grid-cols-[minmax(0,1fr)_380px]">
+          <div className="min-w-0 space-y-14">
+            {!isGuest && <Certifications member={member} loading={loading} error={error} />}
+            <FeedbackAboutYou feedback={feedback} failed={failed} />
+          </div>
+          <aside className="space-y-14">
+            <Discord />
+            <Details user={user} />
+          </aside>
+        </div>
+      )}
+    </>
+  )
+}
+
+function Certifications({ member, loading, error }) {
+  return (
+    <Section title="Certifications">
+      {loading && <Empty>Loading your certifications...</Empty>}
+      {error && <Notice>{error}</Notice>}
+      {!loading && !error && !member && <Empty>You aren't on the ZAN roster on VATUSA, so there are no certifications to show.</Empty>}
+      {member && (
+        <>
+          <ul className="mt-6 grid sm:grid-cols-3 gap-[5px]">
+            {CERTIFICATIONS.map((position) => (
+              <CertificationTile key={position} position={position} held={member.endorsements.includes(position)} />
+            ))}
+          </ul>
+          <p className="mt-4 text-[14.5px] text-muted2">Instructors sign these off as you train.</p>
+        </>
+      )}
+    </Section>
+  )
+}
+
+function useFeedbackAboutMe(cid) {
+  const [feedback, setFeedback] = useState(null)
+  const [failed, setFailed] = useState(false)
+
+  useEffect(() => {
+    let cancelled = false
+    apiGet('/api/feedback/about-me')
+      .then((data) => { if (!cancelled) setFeedback(data) })
+      .catch(() => { if (!cancelled) setFailed(true) })
+    return () => { cancelled = true }
+  }, [cid])
+
+  return { feedback, failed }
+}
+
+function FeedbackAboutYou({ feedback, failed }) {
+  return (
+    <Section title="Feedback about you">
+      {failed && <Notice>Your feedback didn't load. Refresh the page to try again.</Notice>}
+      {feedback?.length === 0 && <Empty>Nothing yet. When a pilot leaves feedback about your controlling, it shows here once staff publish it.</Empty>}
+      <ul>
+        {feedback?.map((f) => <FeedbackEntry key={f.id} feedback={f} />)}
+      </ul>
+    </Section>
+  )
+}
+
+// Discord roles are handled by the VATUSA bot (configured for ZAN in VATUSA/discord-bot-v3-config).
+// Members link Discord on their VATUSA profile and the bot applies their ZAN roles, so this only
+// has to send them to the right places in the right order.
+function Discord() {
+  const steps = [
+    'Join the ZAN Discord.',
+    'Link your Discord account on your VATUSA profile.',
+    <>Press the blue <strong className="font-extrabold text-ink">Sync</strong> button there to get your roles.</>,
+  ]
+  return (
+    <Section title="Discord roles">
+      <ol className="mt-5 space-y-3 text-[15.5px] text-muted leading-relaxed">
+        {steps.map((step, i) => (
+          <li key={i} className="grid grid-cols-[28px_minmax(0,1fr)]">
+            <span className="display text-[24px] text-gold" aria-hidden="true">{i + 1}</span>
+            <span>{step}</span>
+          </li>
+        ))}
+      </ol>
+      <div className="mt-6 flex flex-col sm:flex-row lg:flex-col gap-2.5">
+        <a href={DISCORD_INVITE} target="_blank" rel="noopener noreferrer" className={PRIMARY}>Join the Discord</a>
+        <a href="https://www.vatusa.net/my/profile" target="_blank" rel="noopener noreferrer" className={`${BUTTON} border border-white/30 hover:border-gold hover:text-gold`}>Open my VATUSA profile</a>
       </div>
-    </div>
+    </Section>
+  )
+}
+
+function Details({ user }) {
+  const rows = [['Email', user.email], ['Division', user.division], ['Home facility', user.facility]].filter(([, value]) => value)
+  return (
+    <Section title="Your details">
+      <dl>
+        {rows.map(([label, value]) => (
+          <div key={label} className="py-3.5 border-b border-white/10 flex items-baseline justify-between gap-6 text-[15.5px]">
+            <dt className="text-muted2 whitespace-nowrap">{label}</dt>
+            <dd className="font-bold text-right [overflow-wrap:anywhere]">{value}</dd>
+          </div>
+        ))}
+      </dl>
+      <p className="mt-4 text-[14px] text-muted2 leading-relaxed">These come from VATSIM and VATUSA, and update each time you log in.</p>
+    </Section>
   )
 }
 

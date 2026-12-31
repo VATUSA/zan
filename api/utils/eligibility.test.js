@@ -60,3 +60,16 @@ test('the 50 hour check is left to staff', () => {
   const item = evaluateEligibility(eligible, { now: NOW }).find((c) => c.label.includes('50 hours'))
   assert.equal(item.passed, null)
 })
+
+test('a recent promotion says how many days have passed', () => {
+  const find = (user) => evaluateEligibility(user, { now: NOW }).find((c) => c.id === 'promotion')
+  assert.equal(find({ ...eligible, last_promotion: '2026-09-20 00:00:00' }).detail, '25 of 90 days so far.')
+  assert.equal(find({ ...eligible, last_promotion: null }).detail, 'VATUSA has no promotion date for you.')
+  assert.equal('detail' in find(eligible), false)
+})
+
+test('every check has its own id', () => {
+  const ids = evaluateEligibility(eligible, { now: NOW }).map((c) => c.id)
+  assert.equal(new Set(ids).size, ids.length)
+  assert.ok(ids.every(Boolean))
+})

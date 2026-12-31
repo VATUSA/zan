@@ -1,207 +1,271 @@
-import { useState, useEffect } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import Navbar from '../components/Navbar'
 import Footer from '../components/Footer'
+import { SignInPrompt } from '../components/SignInPrompt'
+import { TextArea } from '../components/TextArea'
+import { BUTTON, Empty, FIELD, Notice, PRIMARY, Section, Segments } from '../components/ui'
 import { useAuth } from '../context/AuthContext'
+import { useOnline } from '../hooks/useOnline'
 import { useRoster } from '../hooks/useRoster'
-import { API_URL } from '../config'
-import { apiGet } from '../utils/api'
+import { apiGet, apiSend } from '../utils/api'
+import { formatDate } from '../utils/dates'
+
+const MAX_COMMENTS = 2000 // same limit as the API
+const UNKNOWN = 'unknown'
+const SENT_SHOWN = 4
+
+// Class names are written out in full so Tailwind can see them.
+const RATINGS = [
+  { value: 'Excellent', picked: 'peer-checked:bg-teal' },
+  { value: 'Good', picked: 'peer-checked:bg-[#9DB8FF]' },
+  { value: 'Fair', picked: 'peer-checked:bg-gold' },
+  { value: 'Poor', picked: 'peer-checked:bg-red-400' },
+]
+
+const fullName = (m) => `${m.fname} ${m.lname}`
 
 function Feedback() {
-  const { user, loginWithVatsim } = useAuth()
-  const { roster } = useRoster()
-  const [tab, setTab] = useState('submit')
+  const { user, loading } = useAuth()
 
-  const [controllerCid, setControllerCid] = useState('')
-  const [position, setPosition] = useState('')
-  const [rating, setRating] = useState('Excellent')
-  const [comments, setComments] = useState('')
-  const [submitted, setSubmitted] = useState(false)
+  return (
+    <div className="min-h-screen flex flex-col bg-navy text-ink font-mulish">
+      <Navbar />
+      <main className="flex-1 w-full max-w-[1320px] mx-auto px-6 sm:px-10 pt-8 sm:pt-12 pb-20">
+        {!user && loading && <Empty>Loading...</Empty>}
+        {!user && !loading && (
+          <SignInPrompt title="Feedback">
+            Flown with us lately? Tell us how it went. Log in with VATSIM first, so staff can follow up if they need to.
+          </SignInPrompt>
+        )}
+        {user && <SignedIn user={user} />}
+      </main>
+      <Footer />
+    </div>
+  )
+}
 
-  const [myFeedback, setMyFeedback] = useState([])
-  const [myFeedbackError, setMyFeedbackError] = useState(null)
+function SignedIn({ user }) {
+  const { roster, error: rosterError } = useRoster()
+  const { controllers } = useOnline()
+  const [sent, setSent] = useState(null)
+  const [sentFailed, setSentFailed] = useState(false)
+  const [justSent, setJustSent] = useState(false)
+
+  const loadSent = useCallback(
+    () =>
+      apiGet('/api/feedback/mine')
+        .then((data) => { setSent(data); setSentFailed(false) })
+        .catch(() => setSentFailed(true)),
+    []
+  )
 
   useEffect(() => {
-    if (tab === 'mine' && user) {
-      apiGet('/api/feedback/mine')
-        .then(setMyFeedback)
-        .catch(() => setMyFeedbackError('Could not load your feedback'))
-    }
-  }, [tab, user])
+    loadSent()
+  }, [loadSent])
 
-  const activeControllers = roster.filter((m) => m.membership === 'home' || m.membership === 'visit')
+  // Whoever is on frequency and lets VATSIM show their name, apart from the person writing.
+  const online = (controllers ?? []).filter((c) => c.cid && c.cid !== user.cid)
 
-  const submitFeedback = async () => {
-    const response = await fetch(`${API_URL}/api/feedback`, {
-      method: 'POST',
-      credentials: 'include',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        controllerCid: controllerCid || null,
-        position,
+  // VATUSA controllers can work here without being on our roster, so anyone online is added too.
+  const people = new Map(roster.filter((m) => m.cid !== user.cid).map((m) => [m.cid, fullName(m)]))
+  online.forEach((c) => { if (!people.has(c.cid)) people.set(c.cid, c.name) })
+
+  return (
+    <>
+      <h1 className="display text-[clamp(60px,10vw,132px)]">Feedback</h1>
+      <div className="mt-10 sm:mt-12 grid lg:grid-cols-[minmax(0,1fr)_360px] gap-x-16 gap-y-16 items-start">
+        {justSent
+          ? <Thanks onAgain={() => setJustSent(false)} />
+          : <Form people={people} online={online} rosterError={rosterError} onSent={() => { setJustSent(true); loadSent() }} />}
+        <aside className="space-y-14">
+          <Section title="Who reads it">
+            <p className="mt-5 text-[15.5px] text-muted leading-relaxed">
+              Staff read everything first, and they can see it came from you. If they share it with the controller, the
+              controller sees your rating and what you wrote, but not your name.
+            </p>
+          </Section>
+          <Sent feedback={sent} failed={sentFailed} people={people} />
+        </aside>
+      </div>
+    </>
+  )
+}
+
+function Form({ people, online, rosterError, onSent }) {
+  const [about, setAbout] = useState('controller')
+  const [cid, setCid] = useState('')
+  const [position, setPosition] = useState('')
+  const [rating, setRating] = useState(null)
+  const [comments, setComments] = useState('')
+  const [sending, setSending] = useState(false)
+  const [error, setError] = useState(null)
+
+  const aboutController = about === 'controller'
+  const options = [...people].sort((a, b) => a[1].localeCompare(b[1]))
+
+  const send = async (e) => {
+    e.preventDefault()
+    if (aboutController && !cid) return setError('Choose a controller. If you are not sure who it was, pick the first option in the list.')
+    if (!rating) return setError('Choose how it went, from Excellent to Poor.')
+
+    setSending(true)
+    setError(null)
+    try {
+      await apiSend('POST', '/api/feedback', {
+        controllerCid: aboutController && cid !== UNKNOWN ? Number(cid) : null,
+        position: aboutController ? position : '',
         rating,
-        comments,
-      }),
-    })
-
-    if (!response.ok) {
-      const data = await response.json()
-      console.error('Feedback submit failed:', data)
-      alert(data.error || 'Could not submit feedback')
-      return
+        comments: comments.trim(),
+      })
+      onSent()
+    } catch (err) {
+      setError(`Your feedback wasn't sent. ${err.message}.`)
+      setSending(false)
     }
-
-    setSubmitted(true)
-    setPosition('')
-    setComments('')
   }
 
-  if (!user) {
-    return (
-      <div className="min-h-screen bg-navy text-ink font-mulish">
-        <Navbar />
-        <div className="max-w-[600px] mx-auto px-6 sm:px-10 py-16 sm:py-24 text-center">
-          <h1 className="text-3xl font-extrabold tracking-tight mb-4">Feedback</h1>
-          <p className="text-muted mb-6">Log in with VATSIM to submit or view feedback.</p>
-          <button
-            onClick={loginWithVatsim}
-            className="px-6 py-3 bg-gold hover:bg-goldLight text-navy font-bold rounded-full"
-          >
-            Login with VATSIM
-          </button>
-        </div>
-        <Footer />
+  // Any change clears the last error, so it never hangs around once it's been dealt with
+  return (
+    <form onSubmit={send} onChange={() => setError(null)} noValidate className="space-y-10">
+      <div>
+        <h2 className="mb-3 font-extrabold text-[17px]">What is it about?</h2>
+        <Segments
+          label="What is it about?"
+          value={about}
+          onChange={setAbout}
+          options={[{ value: 'controller', label: 'A controller' }, { value: 'general', label: 'Anchorage in general' }]}
+        />
       </div>
-    )
+
+      {aboutController && (
+        <div>
+          {online.length > 0 && (
+            <div className="mb-6">
+              <p className="mb-3 text-[15px] text-muted">On frequency now. Pick one to fill in the boxes below.</p>
+              <ul className="flex flex-wrap gap-2.5">
+                {online.map((c) => {
+                  const picked = cid === String(c.cid) && position === c.callsign
+                  return (
+                    <li key={c.callsign}>
+                      <button
+                        type="button"
+                        aria-pressed={picked}
+                        onClick={() => { setCid(String(c.cid)); setPosition(c.callsign); setError(null) }}
+                        className={`flex items-center gap-2.5 px-4 py-2.5 rounded-[3px] border text-[14.5px] ${picked ? 'bg-ink text-navy border-ink' : 'border-white/25 hover:border-gold'}`}
+                      >
+                        <span className="w-2 h-2 bg-teal outline outline-1 outline-navy/40" aria-hidden="true" />
+                        <span className="font-bold">{people.get(c.cid) ?? c.name}</span>
+                        <span className="font-mono text-[13px]">{c.callsign}</span>
+                      </button>
+                    </li>
+                  )
+                })}
+              </ul>
+            </div>
+          )}
+
+          <div className="grid sm:grid-cols-[minmax(0,1fr)_220px] gap-x-5 gap-y-6">
+            <div>
+              <label htmlFor="controller" className="font-extrabold text-[17px]">Controller</label>
+              <select id="controller" value={cid} onChange={(e) => setCid(e.target.value)} className={`${FIELD} mt-3 block w-full [&>option]:bg-navy`}>
+                <option value="" disabled>Choose a controller</option>
+                <option value={UNKNOWN}>Not listed, or not sure who</option>
+                {options.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+              </select>
+            </div>
+            <div>
+              <label htmlFor="position" className="font-extrabold text-[17px]">Position</label>
+              <input
+                id="position"
+                value={position}
+                // The API only takes letters, numbers, dashes and underscores
+                onChange={(e) => setPosition(e.target.value.toUpperCase().replace(/\s/g, '_').replace(/[^A-Z0-9_-]/g, ''))}
+                maxLength={16}
+                placeholder="ANC_APP"
+                autoComplete="off"
+                className={`${FIELD} mt-3 block w-full font-mono placeholder:text-muted3`}
+              />
+            </div>
+          </div>
+          {rosterError && <Notice>The list of controllers didn't load. Pick "Not listed" and tell us who it was below.</Notice>}
+        </div>
+      )}
+
+      <fieldset>
+        <legend className="font-extrabold text-[17px]">How did it go?</legend>
+        <div className="mt-3 grid grid-cols-2 sm:grid-cols-4 gap-[5px]">
+          {RATINGS.map((r) => (
+            <label key={r.value} className="cursor-pointer">
+              <input type="radio" name="rating" value={r.value} checked={rating === r.value} onChange={() => setRating(r.value)} className="peer sr-only" />
+              <span className={`grid place-items-center h-[84px] rounded-[2px] bg-[#0D1838] hover:bg-[#16234C] peer-checked:text-navy peer-focus-visible:outline peer-focus-visible:outline-[3px] peer-focus-visible:outline-offset-2 peer-focus-visible:outline-gold display text-[30px] ${r.picked}`}>
+                {r.value}
+              </span>
+            </label>
+          ))}
+        </div>
+      </fieldset>
+
+      <TextArea
+        id="comments"
+        label="What happened? (optional)"
+        hint={aboutController ? 'What they did well, or what could have gone better.' : 'An event, the website, the procedures, anything.'}
+        value={comments}
+        onChange={setComments}
+        max={MAX_COMMENTS}
+      />
+
+      <div>
+        {error && <div className="-mt-5 mb-5"><Notice>{error}</Notice></div>}
+        <button type="submit" disabled={sending} className={`${PRIMARY} !px-7 !py-3.5`}>{sending ? 'Sending...' : 'Send feedback'}</button>
+      </div>
+    </form>
+  )
+}
+
+function Thanks({ onAgain }) {
+  return (
+    <section role="status" className="rounded-[3px] bg-teal text-navy px-6 sm:px-10 py-9 sm:py-12">
+      <h2 className="display text-[clamp(44px,6vw,80px)]">Feedback sent</h2>
+      <p className="mt-4 max-w-[48ch] text-[16.5px] font-semibold leading-relaxed">Thank you. Staff will read it before anyone else does.</p>
+      <button type="button" onClick={onAgain} className={`${BUTTON} mt-7 bg-navy text-ink hover:bg-[#13224D]`}>Leave more feedback</button>
+    </section>
+  )
+}
+
+function Sent({ feedback, failed, people }) {
+  const [showAll, setShowAll] = useState(false)
+  const shown = showAll ? feedback : feedback?.slice(0, SENT_SHOWN)
+
+  const about = (f) => {
+    if (f.controller_cid) return people.get(f.controller_cid) ?? `Controller ${f.controller_cid}`
+    return f.position ? 'Controller not named' : 'General'
   }
 
   return (
-    <div className="min-h-screen bg-navy text-ink font-mulish">
-      <Navbar />
-
-      <div className="max-w-[900px] mx-auto px-6 sm:px-10 py-10 sm:py-16">
-        <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight mb-10">Feedback</h1>
-
-        <div className="flex border-b border-white/10 mb-8">
-          <button
-            onClick={() => setTab('submit')}
-            className={`flex-1 sm:flex-none px-3 sm:px-5 py-3 font-bold text-xs sm:text-sm uppercase tracking-wide border-b-2 -mb-px ${
-              tab === 'submit' ? 'border-gold text-ink' : 'border-transparent text-muted2 hover:text-ink'
-            }`}
-          >
-            Submit Feedback
-          </button>
-          <button
-            onClick={() => setTab('mine')}
-            className={`flex-1 sm:flex-none px-3 sm:px-5 py-3 font-bold text-xs sm:text-sm uppercase tracking-wide border-b-2 -mb-px ${
-              tab === 'mine' ? 'border-gold text-ink' : 'border-transparent text-muted2 hover:text-ink'
-            }`}
-          >
-            My Feedback
-          </button>
-        </div>
-
-        {tab === 'submit' && (
-          <div>
-            {submitted ? (
-              <div className="rounded-2xl bg-teal/10 border border-teal/30 p-6">
-                <p className="text-teal font-semibold">✓ Thanks — your feedback has been submitted.</p>
-                <button
-                  onClick={() => setSubmitted(false)}
-                  className="mt-3 text-sm text-muted2 hover:text-ink underline"
-                >
-                  Submit another
-                </button>
-              </div>
-            ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                <div className="space-y-4">
-                  <div>
-                    <label className="block text-sm font-semibold text-muted2 mb-1.5">Controller</label>
-                    <select
-                      value={controllerCid}
-                      onChange={(e) => setControllerCid(e.target.value)}
-                      className="w-full rounded-lg bg-white/[0.04] border border-white/10 px-3 py-2.5 text-ink"
-                    >
-                      <option value="">General Feedback</option>
-                      {activeControllers.map((c) => (
-                        <option key={c.cid} value={c.cid}>{c.fname} {c.lname}</option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="block text-sm font-semibold text-muted2 mb-1.5">Position / Callsign</label>
-                    <input
-                      value={position}
-                      onChange={(e) => setPosition(e.target.value.toUpperCase())}
-                      placeholder="e.g. ANC_APP"
-                      className="w-full rounded-lg bg-white/[0.04] border border-white/10 px-3 py-2.5 text-ink placeholder:text-muted3"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-sm font-semibold text-muted2 mb-1.5">Rating</label>
-                    <select
-                      value={rating}
-                      onChange={(e) => setRating(e.target.value)}
-                      className="w-full rounded-lg bg-white/[0.04] border border-white/10 px-3 py-2.5 text-ink"
-                    >
-                      <option>Excellent</option>
-                      <option>Good</option>
-                      <option>Fair</option>
-                      <option>Poor</option>
-                    </select>
-                  </div>
-
-                  <div className="text-sm text-muted3">
-                    Submitting as <span className="text-ink font-semibold">{user.name}</span> (CID {user.cid})
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block text-sm font-semibold text-muted2 mb-1.5">Comments</label>
-                  <textarea
-                    value={comments}
-                    onChange={(e) => setComments(e.target.value)}
-                    rows={6}
-                    placeholder="Comments..."
-                    className="w-full rounded-lg bg-white/[0.04] border border-white/10 px-3 py-2.5 text-ink placeholder:text-muted3 resize-none"
-                  />
-                </div>
-
-                <button
-                  onClick={submitFeedback}
-                  className="md:col-span-2 px-6 py-3 bg-gold hover:bg-goldLight text-navy font-bold rounded-full w-full sm:w-fit"
-                >
-                  Submit
-                </button>
-              </div>
-            )}
-          </div>
-        )}
-
-        {tab === 'mine' && (
-          <div className="space-y-3">
-            {myFeedbackError && <p className="text-red-400">{myFeedbackError}</p>}
-            {!myFeedbackError && myFeedback.length === 0 && (
-              <p className="text-muted2">You haven't submitted any feedback yet.</p>
-            )}
-            {myFeedback.map((f) => (
-              <div key={f.id} className="rounded-xl bg-white/[0.04] p-4">
-                <div className="flex justify-between text-sm">
-                  <span className="font-semibold text-gold">{f.rating}</span>
-                  <span className="text-muted3">{new Date(f.created_at).toLocaleDateString()}</span>
-                </div>
-                {f.position && <div className="text-sm text-muted2 mt-1">{f.position}</div>}
-                {f.comments && <p className="text-sm mt-2">{f.comments}</p>}
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
-
-      <Footer />
-    </div>
+    <Section title="What you've sent">
+      {failed && <Notice>Your earlier feedback didn't load. Refresh the page to try again.</Notice>}
+      {feedback?.length === 0 && <p className="mt-5 text-[15px] text-muted2">Nothing yet.</p>}
+      <ul>
+        {shown?.map((f) => (
+          <li key={f.id} className="py-4 border-b border-white/10">
+            <div className="flex items-baseline justify-between gap-4">
+              <span className="display text-[21px]">{f.rating}</span>
+              <span className="text-[13.5px] text-muted2 whitespace-nowrap">{formatDate(f.created_at)}</span>
+            </div>
+            <p className="mt-1.5 font-bold text-[15px]">
+              {about(f)}
+              {f.position && <span className="ml-2 font-mono font-medium text-[13px] text-muted">{f.position}</span>}
+            </p>
+            {f.comments && <p className="mt-1 text-[14.5px] text-muted leading-relaxed whitespace-pre-line break-words">{f.comments}</p>}
+          </li>
+        ))}
+      </ul>
+      {feedback?.length > SENT_SHOWN && (
+        <button type="button" onClick={() => setShowAll((s) => !s)} aria-expanded={showAll} className="mt-4 font-bold text-[14px] underline underline-offset-[6px] decoration-white/30 hover:decoration-gold">
+          {showAll ? 'Show fewer' : `Show all ${feedback.length}`}
+        </button>
+      )}
+    </Section>
   )
 }
 

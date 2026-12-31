@@ -1,392 +1,248 @@
-import { useParams, Link } from 'react-router-dom'
+import { useEffect, useState } from 'react'
+import { Link, useParams } from 'react-router-dom'
 import Navbar from '../components/Navbar'
 import Footer from '../components/Footer'
+import { BigStrip } from '../components/BigStrip'
+import { CertificationTile } from '../components/CertificationTile'
+import { FeedbackEntry } from '../components/FeedbackEntry'
+import { BUTTON, Empty, FIELD, Notice, PRIMARY, Section } from '../components/ui'
 import { useAuth } from '../context/AuthContext'
+import { useOnline } from '../hooks/useOnline'
 import { useRoster } from '../hooks/useRoster'
-import { hasMinimumRole, ALL_ROLES } from '../utils/roles'
-import { API_URL } from '../config'
-import { apiGet } from '../utils/api'
-import { useState, useEffect } from 'react'
+import { apiGet, apiPut, apiSend } from '../utils/api'
+import { CERTIFICATIONS, setCertification } from '../utils/certifications'
+import { ALL_ROLES, getRoleLevel, hasMinimumRole, roleName } from '../utils/roles'
+import { toneForRole } from '../utils/tones'
 
-const POSITIONS = ['Unrestricted', 'Enroute', 'Oceanic']
 
 function RosterMember() {
   const { cid } = useParams()
   const { user } = useAuth()
-  const { roster, loading, refetch } = useRoster()
-  const [tab, setTab] = useState('profile')
-
-  const [editingInitials, setEditingInitials] = useState(false)
-  const [initialsInput, setInitialsInput] = useState('')
-  const [initialsError, setInitialsError] = useState(null)
-
-  const [newRole, setNewRole] = useState('')
-  const [roleError, setRoleError] = useState(null)
-
-  const [controllerFeedback, setControllerFeedback] = useState([])
-  const [feedbackError, setFeedbackError] = useState(null)
-  const [endorsementError, setEndorsementError] = useState(null)
-
+  const { roster, loading, error, refetch } = useRoster()
+  const { controllers } = useOnline()
   const member = roster.find((m) => String(m.cid) === cid)
-  const isSeniorStaff = hasMinimumRole(user?.zanRole, 'TA')
 
-  useEffect(() => {
-    if (tab === 'feedback' && member && isSeniorStaff) {
-      apiGet(`/api/feedback/controller/${member.cid}`)
-        .then(setControllerFeedback)
-        .catch(() => setFeedbackError('Could not load feedback'))
-    }
-  }, [tab, member, isSeniorStaff, user])
-
-  const toggleEndorsement = async (position) => {
-    if (!member) return
-    setEndorsementError(null)
-    const hasIt = member.endorsements.includes(position)
-    const response = await fetch(`${API_URL}/api/roster/endorsements`, {
-      method: hasIt ? 'DELETE' : 'POST',
-      credentials: 'include',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ cid: member.cid, position }),
-    })
-    if (!response.ok) {
-      setEndorsementError('Could not update that endorsement')
-      return
-    }
-    refetch()
-  }
-
-  const saveInitials = async () => {
-    setInitialsError(null)
-    const response = await fetch(`${API_URL}/api/roster/initials`, {
-      method: 'PUT',
-      credentials: 'include',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ cid: member.cid, initials: initialsInput }),
-    })
-    const data = await response.json()
-    if (!response.ok) {
-      setInitialsError(data.error || 'Could not update initials')
-      return
-    }
-    setEditingInitials(false)
-    refetch()
-  }
-
-  const addRole = async () => {
-    setRoleError(null)
-    const cleaned = newRole.trim().toUpperCase()
-    if (!cleaned) return
-
-    const response = await fetch(`${API_URL}/api/roster/roles`, {
-      method: 'POST',
-      credentials: 'include',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ cid: member.cid, role: cleaned }),
-    })
-    const data = await response.json()
-    if (!response.ok) {
-      setRoleError(data.error || 'Could not add role')
-      return
-    }
-    setNewRole('')
-    refetch()
-  }
-
-  const removeMemberRole = async (role) => {
-    setRoleError(null)
-    const response = await fetch(`${API_URL}/api/roster/roles`, {
-      method: 'DELETE',
-      credentials: 'include',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ cid: member.cid, role }),
-    })
-    if (!response.ok) {
-      const data = await response.json().catch(() => ({}))
-      setRoleError(data.error || 'Could not remove role')
-      return
-    }
-    refetch()
-  }
-    const changeStatus = async (status) => {
-    await fetch(`${API_URL}/api/roster/status`, {
-      method: 'PUT',
-      credentials: 'include',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ cid: member.cid, status }),
-    })
-    refetch()
-  }
-
-  if (loading) {
-    return (
-      <div className="min-h-screen bg-navy text-ink font-mulish">
-        <Navbar />
-        <p className="text-muted2 text-center py-24">Loading...</p>
-        <Footer />
-      </div>
-    )
-  }
-
-  if (!member) {
-    return (
-      <div className="min-h-screen bg-navy text-ink font-mulish">
-        <Navbar />
-        <p className="text-muted2 text-center py-24">Member not found.</p>
-        <Footer />
-      </div>
-    )
-  }
-
-  const TABS = isSeniorStaff
-    ? ['profile', 'training notes', 'feedback', 'actions']
-    : ['profile', 'training notes']
+  const canManage = hasMinimumRole(user?.zanRole, 'TA')
 
   return (
-    <div className="min-h-screen bg-navy text-ink font-mulish">
+    <div className="min-h-screen flex flex-col bg-navy text-ink font-mulish">
       <Navbar />
+      <main className="flex-1 w-full max-w-[1320px] mx-auto px-6 sm:px-10 pt-6 sm:pt-8 pb-20">
+        <Link to={member?.membership === 'visit' ? '/roster/visiting' : '/roster'} className="inline-block py-2 font-bold text-[14.5px] text-muted hover:text-ink underline underline-offset-[6px] decoration-white/30 hover:decoration-gold">
+          Back to the roster
+        </Link>
 
-      <div className="max-w-[900px] mx-auto px-6 sm:px-10 py-10 sm:py-14">
-        <div className="flex flex-col-reverse sm:flex-row items-start sm:justify-between gap-4 mb-6">
-          <div>
-            <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight break-words">
-              {member.fname} {member.lname}
-              <span className="block sm:inline text-muted3 font-normal text-lg sm:text-xl sm:ml-2">
-                ({member.cid}/{member.rating})
-              </span>
-            </h1>
-            {member.role && <p className="text-muted2 mt-1">{member.role}</p>}
-                      <div className="mt-3 flex items-center gap-2">
-              <span className="px-2 py-1 rounded-full bg-purple/15 text-purple text-xs font-bold font-mono">
-                {member.initials}
-              </span>
-              {member.status === 'inactive' && (
-                <span className="px-2 py-1 rounded-full bg-red-500/15 text-red-300 text-xs font-bold">
-                  Inactive
-                </span>
-              )}
-            </div>
-          </div>
-          <Link
-            to="/roster"
-            className="px-5 py-2.5 rounded-full bg-white/10 hover:bg-white/15 text-sm font-bold"
-          >
-            ← Back to Roster
-          </Link>
-        </div>
+        {error && <Notice>{error}</Notice>}
+        {loading && <Empty>Loading controller...</Empty>}
+        {!loading && !error && !member && <Empty>Nobody on the ZAN roster has the CID {cid}.</Empty>}
 
-        <div className="flex flex-wrap gap-2 mb-8">
-          {member.endorsements.map((e) => (
-            <span key={e} className="px-3 py-1 rounded-full bg-teal/15 text-teal text-xs font-bold">
-              {e}
-            </span>
-          ))}
-        </div>
-
-        <div className="flex border-b border-white/10 mb-8 overflow-x-auto whitespace-nowrap">
-          {TABS.map((t) => (
-            <button
-              key={t}
-              onClick={() => setTab(t)}
-              className={`px-4 sm:px-5 py-3 font-bold text-xs sm:text-sm uppercase tracking-wide border-b-2 -mb-px ${
-                tab === t ? 'border-gold text-ink' : 'border-transparent text-muted2 hover:text-ink'
-              }`}
-            >
-              {t}
-            </button>
-          ))}
-        </div>
-
-        {tab === 'profile' && (
-          <div>
-            <h2 className="text-xl font-extrabold tracking-tight mb-4">General</h2>
-            <div className="grid grid-cols-2 gap-4 mb-10 text-sm">
-              <InfoRow label="Rating" value={member.rating} />
-              <InfoRow label="Membership" value={member.membership === 'home' ? 'Home' : 'Visitor'} />
-              <InfoRow label="Role" value={member.role || '—'} />
-              <InfoRow label="CID" value={member.cid} />
-            </div>
-
-            <h2 className="text-xl font-extrabold tracking-tight mb-4">Certifications</h2>
-            {endorsementError && <p className="text-sm text-red-400 mb-3">{endorsementError}</p>}
-            <div className="grid grid-cols-1 min-[420px]:grid-cols-3 gap-5 max-w-[500px]">
-              {POSITIONS.map((pos) => {
-                const has = member.endorsements.includes(pos)
-                return (
-                  <div key={pos}>
-                    <div className="text-sm font-semibold text-muted2 mb-1.5">{pos}</div>
-                    <select
-                      value={has ? 'certified' : 'none'}
-                      onChange={() => toggleEndorsement(pos)}
-                      className="w-full rounded-lg bg-white/[0.04] border border-white/10 px-3 py-2 text-ink"
-                    >
-                      <option value="none">None</option>
-                      <option value="certified">Certified</option>
-                    </select>
-                  </div>
-                )
-              })}
-            </div>
-          </div>
-        )}
-
-        {tab === 'training notes' && (
-          <p className="text-muted2">No training notes yet. (Coming soon — needs its own database table.)</p>
-        )}
-
-        {tab === 'feedback' && isSeniorStaff && (
-          <div>
-            <h2 className="text-xl font-extrabold tracking-tight mb-4">Feedback</h2>
-            {feedbackError && <p className="text-red-400">{feedbackError}</p>}
-            {!feedbackError && controllerFeedback.length === 0 && (
-              <p className="text-muted2">No reviewed feedback yet.</p>
-            )}
-            <div className="space-y-3">
-              {controllerFeedback.map((f) => (
-                <div key={f.id} className="rounded-xl bg-white/[0.04] p-4">
-                  <div className="flex justify-between text-sm">
-                    <span className="font-semibold text-gold">{f.rating}</span>
-                    <span className="text-muted3">{new Date(f.created_at).toLocaleDateString()}</span>
-                  </div>
-                  {f.position && <div className="text-sm text-muted2 mt-1">{f.position}</div>}
-                  {f.comments && <p className="text-sm mt-2">{f.comments}</p>}
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
-
-        {tab === 'actions' && isSeniorStaff && (
-          <div className="space-y-10">
-            <div>
-              <h2 className="text-xl font-extrabold tracking-tight mb-5">Actions</h2>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-8 gap-y-5 max-w-[700px]">
-                <div>
-                  <div className="text-sm font-semibold text-muted2 mb-1.5">Type</div>
-                  <div className="rounded-lg bg-white/[0.04] border border-white/10 px-3 py-2 text-ink">
-                    {member.membership === 'home' ? 'Home' : 'Visitor'}
-                  </div>
-                </div>
-
-                <div>
-                  <div className="text-sm font-semibold text-muted2 mb-1.5">Removal Reason</div>
-                  <div className="flex gap-2 min-w-0">
-                    <input
-                      disabled
-                      placeholder="Coming soon"
-                      className="flex-1 min-w-0 rounded-lg bg-white/[0.04] border border-white/10 px-3 py-2 text-muted3 placeholder:text-muted3"
-                    />
-                    <button
-                      disabled
-                      className="px-4 py-2 rounded-lg bg-red-500/20 text-red-300/50 text-sm font-bold cursor-not-allowed"
-                    >
-                      Remove
-                    </button>
-                  </div>
-                </div>
-
-                               <div>
-                  <div className="text-sm font-semibold text-muted2 mb-1.5">Status</div>
-                  <select
-                    value={member.status}
-                    onChange={(e) => changeStatus(e.target.value)}
-                    className="w-full rounded-lg bg-white/[0.04] border border-white/10 px-3 py-2 text-ink"
-                  >
-                    <option value="active">Active</option>
-                    <option value="inactive">Inactive</option>
-                  </select>
-                </div>
-
-                <div>
-                  <div className="text-sm font-semibold text-muted2 mb-1.5">Operating Initials</div>
-                  <div className="flex items-center gap-2">
-                    {editingInitials ? (
-                      <>
-                        <input
-                          value={initialsInput}
-                          onChange={(e) => setInitialsInput(e.target.value.toUpperCase())}
-                          maxLength={2}
-                          className="w-20 rounded-lg bg-white/[0.04] border border-white/10 px-2 py-2 text-center font-mono font-bold text-purple"
-                        />
-                        <button onClick={saveInitials} className="text-xs font-bold text-teal hover:underline">Save</button>
-                        <button onClick={() => setEditingInitials(false)} className="text-xs text-muted3 hover:underline">Cancel</button>
-                      </>
-                    ) : (
-                      <>
-                        <div className="rounded-lg bg-white/[0.04] border border-white/10 px-3 py-2 text-ink font-mono font-bold flex-1">
-                          {member.initials}
-                        </div>
-                        <button
-                          onClick={() => {
-                            setInitialsInput(member.initials)
-                            setEditingInitials(true)
-                          }}
-                          className="text-xs text-muted3 hover:text-ink"
-                        >
-                          Edit
-                        </button>
-                      </>
-                    )}
-                  </div>
-                  {initialsError && <p className="text-xs text-red-400 mt-1">{initialsError}</p>}
-                </div>
+        {member && (
+          <>
+            <BigStrip
+              name={`${member.fname} ${member.lname}`}
+              cid={member.cid}
+              initials={member.initials}
+              rating={member.rating}
+              role={member.role}
+              facts={[member.membership === 'home' ? 'Home controller' : 'Visiting controller', ...member.roles.map(roleName)]}
+              inactive={member.status === 'inactive'}
+              online={controllers?.find((c) => c.cid === member.cid)}
+            />
+            <div className={`mt-12 sm:mt-16 grid gap-x-16 gap-y-14 ${canManage ? 'lg:grid-cols-[minmax(0,1fr)_380px]' : ''}`}>
+              <div className="min-w-0 space-y-14">
+                <Certifications member={member} onChange={refetch} />
+                {canManage && <Feedback cid={member.cid} isSelf={member.cid === user.cid} />}
               </div>
+              {canManage && <Manage key={member.cid} member={member} user={user} onChange={refetch} />}
             </div>
-
-            <div>
-              <h2 className="text-xl font-extrabold tracking-tight mb-5">Roles</h2>
-              <div className="flex items-center gap-2 flex-wrap mb-4">
-                {member.role ? (
-                  <span className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-white/10 text-sm font-semibold lowercase">
-                    {member.role}
-                    <button
-                      onClick={() => removeMemberRole(member.role)}
-                      className="text-red-400 hover:text-red-300 font-bold"
-                      title={`Remove ${member.role}`}
-                    >
-                      ×
-                    </button>
-                  </span>
-                ) : (
-                  <span className="text-muted3 text-sm">No roles</span>
-                )}
-              </div>
-              <div className="flex items-center gap-2 max-w-[400px] min-w-0">
-                <span className="text-sm font-semibold text-muted2 whitespace-nowrap">Add Role:</span>
-                <select
-                  value={newRole}
-                  onChange={(e) => setNewRole(e.target.value)}
-                  className="flex-1 min-w-0 rounded-lg bg-white/[0.04] border border-white/10 px-3 py-2 text-ink"
-                >
-                  <option value="">Select a role...</option>
-                  {ALL_ROLES.filter((r) => r !== member.role).map((r) => (
-                    <option key={r} value={r}>{r}</option>
-                  ))}
-                </select>
-                <button
-                  onClick={addRole}
-                  disabled={!newRole}
-                  className="w-9 h-9 grid place-items-center rounded-lg bg-gold hover:bg-goldLight disabled:bg-white/10 disabled:cursor-not-allowed text-navy font-bold"
-                >
-                  +
-                </button>
-              </div>
-              {roleError && <p className="text-xs text-red-400 mt-2">{roleError}</p>}
-            </div>
-          </div>
+          </>
         )}
-      </div>
-
+      </main>
       <Footer />
     </div>
   )
 }
 
-function InfoRow({ label, value }) {
+function Certifications({ member, onChange }) {
+  const [saving, setSaving] = useState(null)
+  const [error, setError] = useState(null)
+
+  const change = async (position, certified) => {
+    setError(null)
+    setSaving(position)
+    try {
+      await setCertification(member.cid, position, certified)
+      await onChange()
+    } catch (err) {
+      setError(`${position} wasn't changed. ${err.message}`)
+    }
+    setSaving(null)
+  }
+
   return (
-    <div>
-      <div className="text-xs font-semibold text-muted2 mb-1 uppercase tracking-wide">{label}</div>
-      <div className="text-ink">{value}</div>
-    </div>
+    <Section title="Certifications">
+      {error && <Notice>{error}</Notice>}
+      <ul className="mt-6 grid sm:grid-cols-3 gap-[5px]">
+        {CERTIFICATIONS.map((position) => {
+          const held = member.endorsements.includes(position)
+          return (
+            <CertificationTile key={position} position={position} held={held}>
+              <button
+                type="button"
+                disabled={saving !== null}
+                onClick={() => change(position, !held)}
+                aria-label={held ? `Remove ${position}` : `Certify for ${position}`}
+                className={`${BUTTON} border ${held ? 'border-navy/50 hover:bg-navy hover:text-ink' : 'border-white/30 hover:border-teal hover:text-teal'}`}
+              >
+                {saving === position ? 'Saving...' : held ? 'Remove' : 'Certify'}
+              </button>
+            </CertificationTile>
+          )
+        })}
+      </ul>
+    </Section>
+  )
+}
+
+function Feedback({ cid, isSelf }) {
+  const [feedback, setFeedback] = useState(null)
+  const [failed, setFailed] = useState(false)
+
+  useEffect(() => {
+    let cancelled = false
+    apiGet(`/api/feedback/controller/${cid}`)
+      .then((data) => { if (!cancelled) setFeedback(data) })
+      .catch(() => { if (!cancelled) setFailed(true) })
+    return () => { cancelled = true }
+  }, [cid])
+
+  return (
+    <Section title="Feedback">
+      {failed && <Notice>Feedback didn't load. Refresh the page to try again.</Notice>}
+      {feedback?.length === 0 && <Empty>{isSelf ? 'Nothing has been published to you yet.' : 'No accepted feedback yet. New feedback waits in the staff dashboard.'}</Empty>}
+      <ul>
+        {feedback?.map((f) => (
+          <FeedbackEntry key={f.id} feedback={f}>
+            {f.status === 'published' ? 'The controller can see this.' : <span className="text-gold">Staff only, not shown to the controller.</span>}
+          </FeedbackEntry>
+        ))}
+      </ul>
+    </Section>
+  )
+}
+
+// TA and above. Roles need DATM or above, the same as the API.
+function Manage({ member, user, onChange }) {
+  const [initials, setInitials] = useState(member.initials)
+  const [newRole, setNewRole] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [message, setMessage] = useState(null)
+
+  // Runs one change, then reloads the roster so the whole page shows the saved result.
+  const save = async (request, saved) => {
+    setBusy(true)
+    setMessage(null)
+    try {
+      await request()
+      await onChange()
+      setMessage({ tone: 'success', text: saved })
+    } catch (err) {
+      setMessage({ tone: 'error', text: err.message })
+    }
+    setBusy(false)
+  }
+
+  const isSelf = member.cid === user.cid
+  const inactive = member.status === 'inactive'
+  const canManageRoles = hasMinimumRole(user.zanRole, 'DATM') && !isSelf
+  const below = (role) => getRoleLevel(role) < getRoleLevel(user.zanRole)
+  const available = ALL_ROLES.filter((r) => below(r) && !member.roles.includes(r))
+
+  return (
+    <aside className="lg:row-span-1">
+      <Section title="Manage">
+        {message && <Notice tone={message.tone}>{message.text}</Notice>}
+
+        <div className="py-6 border-b border-white/10">
+          <h3 className="font-extrabold text-[16px]">Status</h3>
+          <p className="mt-1.5 text-[14.5px] text-muted2 leading-relaxed">
+            {inactive ? 'Marked inactive. They sit at the bottom of the roster.' : 'Active on the roster.'}
+          </p>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => save(() => apiPut('/api/roster/status', { cid: member.cid, status: inactive ? 'active' : 'inactive' }), inactive ? 'Marked active.' : 'Marked inactive.')}
+            className={`${BUTTON} mt-3.5 border border-white/30 hover:border-gold hover:text-gold`}
+          >
+            {inactive ? 'Mark active' : 'Mark inactive'}
+          </button>
+        </div>
+
+        <form
+          onSubmit={(e) => { e.preventDefault(); save(() => apiPut('/api/roster/initials', { cid: member.cid, initials }), `Initials changed to ${initials}.`) }}
+          className="py-6 border-b border-white/10"
+        >
+          <label htmlFor="initials" className="font-extrabold text-[16px]">Operating initials</label>
+          <div className="mt-3 flex gap-2.5">
+            <input
+              id="initials"
+              value={initials}
+              onChange={(e) => setInitials(e.target.value.toUpperCase().replace(/[^A-Z]/g, ''))}
+              maxLength={2}
+              autoComplete="off"
+              className={`${FIELD} w-[84px] text-center font-mono font-medium`}
+            />
+            <button type="submit" disabled={busy || initials.length !== 2 || initials === member.initials} className={PRIMARY}>Save initials</button>
+          </div>
+        </form>
+
+        {canManageRoles && (
+          <div className="py-6">
+            <h3 className="font-extrabold text-[16px]">Staff roles</h3>
+            {member.roles.length === 0 && <p className="mt-1.5 text-[14.5px] text-muted2">None.</p>}
+            <ul className="mt-2">
+              {member.roles.map((role) => (
+                <li key={role} className="py-2 flex items-center justify-between gap-3 text-[15.5px]">
+                  <span className="flex items-center gap-2.5">
+                    <span className={`w-2.5 h-2.5 ${toneForRole(role).band}`} aria-hidden="true" />
+                    {roleName(role)}
+                  </span>
+                  {below(role) && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => save(() => apiSend('DELETE', '/api/roster/roles', { cid: member.cid, role }), `${roleName(role)} removed.`)}
+                      aria-label={`Remove ${roleName(role)}`}
+                      className="font-bold text-[14px] text-red-300 underline underline-offset-4 decoration-red-300/40 hover:decoration-red-300"
+                    >
+                      Remove
+                    </button>
+                  )}
+                </li>
+              ))}
+            </ul>
+            {available.length > 0 && (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault()
+                  save(() => apiSend('POST', '/api/roster/roles', { cid: member.cid, role: newRole }), `${roleName(newRole)} added.`).then(() => setNewRole(''))
+                }}
+                className="mt-3 flex gap-2.5"
+              >
+                <select aria-label="Role to add" value={newRole} onChange={(e) => setNewRole(e.target.value)} className={`${FIELD} flex-1 min-w-0 [&>option]:bg-navy`}>
+                  <option value="">Choose a role</option>
+                  {available.map((r) => <option key={r} value={r}>{roleName(r)}</option>)}
+                </select>
+                <button type="submit" disabled={busy || !newRole} className={PRIMARY}>Add role</button>
+              </form>
+            )}
+            <p className="mt-4 text-[13.5px] text-muted2 leading-relaxed">
+              Roles they hold on VATUSA come back the next time they log in. Remove those on VATUSA first.
+            </p>
+          </div>
+        )}
+      </Section>
+    </aside>
   )
 }
 

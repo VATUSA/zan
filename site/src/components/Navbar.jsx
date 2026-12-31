@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
-import { hasMinimumRole } from '../utils/roles'
+import { ANY_STAFF, canApplyToVisit, hasMinimumRole } from '../utils/roles'
 import Dropdown, { DropdownItem } from './Dropdown'
 import UserBadge, { UserIdCard } from './UserBadge'
 
@@ -9,8 +9,8 @@ function Navbar() {
   const { user, loading, loginWithVatsim, loginAsDev, logout } = useAuth()
   const [mobileOpen, setMobileOpen] = useState(false)
 
-  const isTaPlus = hasMinimumRole(user?.zanRole, 'TA')
-  const canApply = !user || !user.isZanVisitor
+  const isStaff = hasMinimumRole(user?.zanRole, ANY_STAFF)
+  const canApply = canApplyToVisit(user)
 
   return (
     <header className="sticky top-0 z-40 bg-navy/80 backdrop-blur-xl">
@@ -36,7 +36,7 @@ function Navbar() {
           {user && (
             <Dropdown variant="badge" label={<UserBadge user={user} />}>
               <DropdownItem to="/profile">Profile</DropdownItem>
-              {isTaPlus && <DropdownItem to="/staff-dashboard">Staff Dashboard</DropdownItem>}
+              {isStaff && <DropdownItem to="/staff-dashboard">Staff Dashboard</DropdownItem>}
               <div className="border-t border-white/10 my-1" />
               <DropdownItem onClick={logout}>Log out</DropdownItem>
             </Dropdown>
@@ -48,9 +48,9 @@ function Navbar() {
             <button
               onClick={loginWithVatsim}
               disabled={loading}
-              className="flex items-center gap-2 px-6 py-3 bg-gold hover:bg-goldLight text-navy font-bold text-[14.5px] rounded-full"
+              className="flex items-center gap-2 px-7 py-3 bg-gold hover:bg-goldLight text-navy font-extrabold text-[14.5px] rounded-[3px]"
             >
-              {loading ? 'Connecting...' : 'Get started'}
+              {loading ? 'Connecting...' : 'Login'}
             </button>
             {import.meta.env.DEV && (
               <button
@@ -102,7 +102,7 @@ function Navbar() {
                 <UserIdCard user={user} />
               </div>
               <Link onClick={() => setMobileOpen(false)} to="/profile" className="block px-3 py-3 rounded-lg text-[15px] font-semibold text-muted hover:text-ink hover:bg-white/[0.06]">Profile</Link>
-              {isTaPlus && (
+              {isStaff && (
                 <Link onClick={() => setMobileOpen(false)} to="/staff-dashboard" className="block px-3 py-3 rounded-lg text-[15px] font-semibold text-muted hover:text-ink hover:bg-white/[0.06]">Staff Dashboard</Link>
               )}
               <button
@@ -117,9 +117,9 @@ function Navbar() {
               <button
                 onClick={loginWithVatsim}
                 disabled={loading}
-                className="px-6 py-3.5 bg-gold hover:bg-goldLight text-navy font-bold text-[15px] rounded-full"
+                className="px-6 py-3.5 bg-gold hover:bg-goldLight text-navy font-extrabold text-[15px] rounded-[3px]"
               >
-                {loading ? 'Connecting...' : 'Get started'}
+                {loading ? 'Connecting...' : 'Login'}
               </button>
               {import.meta.env.DEV && (
                 <button

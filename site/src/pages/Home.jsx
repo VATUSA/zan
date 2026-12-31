@@ -2,35 +2,85 @@ import { useState, useEffect } from 'react'
 import { Link } from 'react-router-dom'
 import Navbar from '../components/Navbar'
 import Footer from '../components/Footer'
-import { useAuth } from '../context/AuthContext'
 import Weather from '../components/Weather'
+import Photo from '../components/Photo'
+import { photoUrl } from '../lib/photos'
+import Reveal from '../components/Reveal'
+import AirspaceChart from '../components/AirspaceChart'
+import OnlinePanel from '../components/OnlinePanel'
+import { useOnline } from '../hooks/useOnline'
+import { useAuth } from '../context/AuthContext'
 import { apiGet } from '../utils/api'
+import { canApplyToVisit } from '../utils/roles'
+import { DISCORD_INVITE } from '../lib/links'
 
-// Used when an event has no banner image, so the cards still have some colour.
-const EVENT_FALLBACKS = [
-  'from-[#1B2C5E] via-[#0E1A40] to-[#2A1F5E]',
-  'from-[#0E3A44] via-[#0E1A40] to-[#3A2A5E]',
-  'from-[#3A2A5E] via-[#0E1A40] to-[#0E3A44]',
+
+// Sector strips under the headline. They drive the map: hover or tap one and the other
+// sectors dim. `id` matches the sector ids in src/lib/chartData.js.
+const SECTORS = [
+  { id: 'arctic', code: 'ZAN-A', name: 'Arctic CTA', note: 'Polar 1 · 2 · 3 · 4, all the way to 90° N.', tone: 'bg-purple', text: 'text-purple' },
+  { id: 'domestic', code: 'ZAN-C', name: 'Anchorage Center', note: 'Alaska, the Panhandle and the Aleutian chain.', tone: 'bg-gold', text: 'text-gold' },
+  { id: 'oceanic', code: 'ZAN-O', name: 'Oceanic', note: 'Non-radar. NOPAC tracks, Asia to North America.', tone: 'bg-teal', text: 'text-teal' },
 ]
+
+const STATS = [
+  { value: '2.4M', unit: 'sq mi', label: 'The largest airspace in the country' },
+  { value: '90°N', unit: '', label: 'The only airspace on the network that reaches the pole' },
+  { value: '180°', unit: '', label: 'The date line runs through the middle of it' },
+  { value: '20', unit: 'towers', label: 'One center to hand them all off' },
+]
+
+// One photo tile in the gallery: colour kept, slightly muted until hovered.
+function Shot({ name, label, className = '', pos = '50% 50%' }) {
+  return (
+    <figure className={`group relative overflow-hidden bg-navy ${className}`}>
+      <img
+        src={photoUrl(name)}
+        alt=""
+        loading="lazy"
+        decoding="async"
+        className="absolute inset-0 w-full h-full object-cover saturate-[.8] group-hover:saturate-100 transition duration-500 group-hover:scale-[1.02]"
+        style={{ objectPosition: pos }}
+      />
+      <div className="absolute inset-0 bg-gradient-to-t from-navy/70 via-transparent to-transparent" />
+      <figcaption className="absolute left-4 bottom-3 eyebrow text-ink/90">{label}</figcaption>
+    </figure>
+  )
+}
+
+// The skyline behind the hero. It fades into the page at the top and bottom, and is darker on the
+// left where the headline sits. If the photo is ever missing the hero is just navy.
+function HeroPhoto() {
+  const url = photoUrl('hero')
+  if (!url) return null
+  return (
+    <div className="hero-photo absolute inset-x-0 bottom-0" aria-hidden="true">
+      <img src={url} alt="" fetchPriority="high" className="absolute inset-0 w-full h-full object-cover" />
+      <div className="absolute inset-0 hero-shade" />
+    </div>
+  )
+}
 
 function Home() {
   const { user } = useAuth()
   const [events, setEvents] = useState([])
+  const [focus, setFocus] = useState(null)
+  const { controllers, failed } = useOnline()
+  const staffed = controllers?.map((c) => c.sector).filter(Boolean) ?? []
+  const nextEvent = events[0] && { title: events[0].title, date: new Date(events[0].start_time * 1000).toISOString() }
 
-  const canApply = !user || !user.isZanVisitor
+  const canApply = canApplyToVisit(user)
 
-  const quickLinks = [
-    { to: '/roster', title: 'Roster', blurb: 'Home and visiting controllers', accent: 'border-t-gold' },
-    { to: '/files', title: 'Files', blurb: 'SOPs, LOAs and training', accent: 'border-t-teal' },
-    { to: '/events', title: 'Events', blurb: 'Sign up for a position', accent: 'border-t-purple' },
-    ...(canApply
-      ? [{ to: '/apply', title: 'Apply to visit', blurb: 'Open to S3 and above', accent: 'border-t-goldLight' }]
-      : []),
+  const index = [
+    { to: '/roster', title: 'Roster', blurb: 'Home and visiting controllers' },
+    { to: '/files', title: 'Files', blurb: 'SOPs, LOAs and training' },
+    { to: '/events', title: 'Events', blurb: 'Sign up for a position' },
+    ...(canApply ? [{ to: '/apply', title: 'Apply to visit', blurb: 'Open to S3 and above' }] : []),
   ]
 
   useEffect(() => {
     apiGet('/api/events')
-      .then((data) => setEvents(data.slice(0, 3)))
+      .then((data) => setEvents(data.slice(0, 4)))
       .catch(() => setEvents([]))
   }, [user])
 
@@ -38,84 +88,237 @@ function Home() {
     <div className="bg-navy text-ink font-mulish">
       <Navbar />
 
-      {/* Hero */}
-      <section className="relative px-6 sm:px-10 pt-14 pb-16 overflow-hidden">
-        <div className="absolute -inset-x-8 -top-[18%] h-[96%] pointer-events-none">
-          <div className="absolute left-[-4%] top-[-22%] w-[70%] h-[120%] rounded-full blur-[60px] mix-blend-screen"
-               style={{ background: 'radial-gradient(58% 46% at 50% 50%, rgba(63,217,168,.5), rgba(63,217,168,0) 72%)', animation: 'aurA 30s ease-in-out infinite' }} />
-          <div className="absolute left-[28%] top-[-32%] w-[64%] h-[126%] rounded-full blur-[66px] mix-blend-screen"
-               style={{ background: 'radial-gradient(52% 44% at 50% 50%, rgba(180,140,232,.42), rgba(180,140,232,0) 72%)', animation: 'aurB 38s ease-in-out infinite' }} />
+      {/* Hero: Anchorage under the Chugach, with the airspace drawn onto the sky above it */}
+      <section className="relative overflow-hidden border-b border-white/10">
+        <div className="relative">
+        <HeroPhoto />
+        <div className="relative max-w-[1320px] mx-auto px-6 sm:px-10 pt-8 sm:pt-12 lg:pt-10 pb-44 sm:pb-56 lg:pb-40 grid lg:grid-cols-12 gap-x-8 gap-y-8 items-center lg:items-start">
+          <div className="relative z-10 lg:col-span-6">
+            <h1
+              className="display rise text-[clamp(56px,13.5vw,132px)] lg:text-[clamp(68px,7.2vw,118px)]"
+              style={{ animationDelay: '80ms' }}
+            >
+              From the pole to the <span className="text-gold">Pacific.</span>
+            </h1>
+            <p className="rise mt-5 max-w-[52ch] text-[17px] sm:text-lg text-muted leading-relaxed" style={{ animationDelay: '160ms' }}>
+              Anchorage Center runs from 90° north to the open ocean south of the Aleutians. One facility works the
+              polar routes, all of Alaska and the traffic crossing between Asia and North America.
+            </p>
+            <div className="rise mt-7 flex flex-wrap items-center gap-x-7 gap-y-4" style={{ animationDelay: '240ms' }}>
+              <Link
+                to="/apply"
+                className="inline-flex items-center gap-3 px-7 py-4 bg-gold hover:bg-goldLight text-navy font-extrabold text-[15px] rounded-[3px]"
+              >
+                Control here tonight <span aria-hidden="true">→</span>
+              </Link>
+              <a href="#events" className="font-bold text-[15px] text-ink underline underline-offset-[6px] decoration-white/30 hover:decoration-gold">
+                See what's on
+              </a>
+            </div>
+            <div className="mt-7">
+              <OnlinePanel controllers={controllers} failed={failed} nextEvent={nextEvent} onFocusSector={setFocus} />
+            </div>
+          </div>
+
+          <div className="lg:col-span-6 w-full max-w-[540px] mx-auto lg:mr-0">
+            <AirspaceChart focus={focus} staffed={staffed} className="chart-blend" />
+          </div>
+        </div>
         </div>
 
-        <div className="relative max-w-[1180px] mx-auto">
-          <div className="inline-flex items-center gap-2.5 px-3.5 py-1.5 rounded-full bg-white/[0.06] text-[13px] font-bold text-muted">
-            <span className="w-1.5 h-1.5 rounded-full bg-teal" style={{ animation: 'livedot 2.4s ease-out infinite' }} />
-            Live on VATSIM
+        {/* Sector strips, styled like flight progress strips */}
+        <div className="relative max-w-[1320px] mx-auto px-6 sm:px-10 pb-8 lg:pb-12">
+          <div className="border-t border-white/10 grid md:grid-cols-3 md:divide-x divide-white/10" role="list">
+            {SECTORS.map((s) => {
+              const active = focus === s.id
+              return (
+                <button
+                  key={s.id}
+                  type="button"
+                  role="listitem"
+                  onMouseEnter={() => setFocus(s.id)}
+                  onMouseLeave={() => setFocus(null)}
+                  onFocus={() => setFocus(s.id)}
+                  onBlur={() => setFocus(null)}
+                  onClick={() => setFocus(active ? null : s.id)}
+                  aria-pressed={active}
+                  className={`group relative text-left py-5 md:px-6 first:md:pl-0 last:md:pr-0 border-b border-white/10 md:border-b-0 transition-colors ${
+                    active ? 'bg-white/[0.04]' : 'hover:bg-white/[0.03]'
+                  }`}
+                >
+                  <span className={`absolute left-0 top-0 h-full w-[3px] md:h-[3px] md:w-full ${s.tone}`} aria-hidden="true" />
+                  <span className="block pl-5 md:pl-0 md:pt-2">
+                    <span className={`eyebrow ${s.text}`}>{s.code}</span>
+                    <span className="block mt-2 display text-[26px] tracking-normal">{s.name}</span>
+                    <span className="block mt-2 text-[14.5px] text-muted2 leading-snug">{s.note}</span>
+                  </span>
+                </button>
+              )
+            })}
           </div>
-          <h1 className="mt-6 max-w-[12ch] font-extrabold uppercase leading-[0.9] tracking-tighter text-[clamp(44px,7.2vw,104px)]">
-            The top of the <span className="text-gold">world.</span>
-          </h1>
-          <p className="max-w-[48ch] mt-6 text-lg text-muted leading-relaxed">
-            2.4 million square miles — the Panhandle to the Pole, straight across the date line. The largest airspace in the country.
-          </p>
-          <div className="flex gap-3 mt-8 flex-wrap">
-            <Link to="/apply" className="flex items-center gap-2 px-7 py-4 bg-gold hover:bg-goldLight text-navy font-bold text-[15px] rounded-full">
-              Control here tonight <span aria-hidden="true">→</span>
-            </Link>
-            <a href="#airspace" className="flex items-center gap-2 px-7 py-4 border border-white/30 hover:border-white hover:bg-white/[0.06] text-ink font-bold text-[15px] rounded-full">
-              Explore the airspace
-            </a>
-          </div>
+          <p className="mt-5 text-[13px] text-muted3">Sector outlines are approximate. Not for navigation.</p>
         </div>
       </section>
 
-      {/* Quick links */}
-      <section className="px-6 sm:px-10 pb-14">
-        <div className="max-w-[1180px] mx-auto grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-[repeat(auto-fit,minmax(220px,1fr))] gap-3.5">
-          {quickLinks.map((link) => (
-            <Link
-              key={link.to}
-              to={link.to}
-              className={`flex items-center justify-between gap-4 px-6 py-[22px] rounded-[20px] bg-white/[0.04] hover:bg-white/[0.07] border border-white/[0.06] border-t-2 ${link.accent}`}
+      {/* Numbers */}
+      <section className="border-b border-white/10">
+        <div className="max-w-[1320px] mx-auto px-6 sm:px-10 grid grid-cols-2 lg:grid-cols-4">
+          {STATS.map((s, i) => (
+            <Reveal
+              key={s.value}
+              delay={i * 70}
+              className={`py-9 lg:py-12 pr-5 ${i % 2 === 1 ? 'pl-5 border-l border-white/10' : ''} ${i >= 2 ? 'border-t border-white/10 lg:border-t-0' : ''} lg:pl-7 lg:border-l lg:border-white/10 first:lg:border-l-0 first:lg:pl-0`}
             >
-              <span>
-                <span className="block font-extrabold text-lg tracking-tight">{link.title}</span>
-                <span className="block mt-1 text-[13.5px] font-semibold text-muted2">{link.blurb}</span>
-              </span>
-              <span aria-hidden="true" className="flex-none w-9 h-9 rounded-full border border-white/20 grid place-items-center text-muted">→</span>
-            </Link>
+              <div className="display text-[clamp(44px,6vw,88px)] text-ink">
+                {s.value}
+                {s.unit && <span className="ml-2 eyebrow !text-[11px] !tracking-[0.16em] text-gold align-top">{s.unit}</span>}
+              </div>
+              <p className="mt-3 max-w-[24ch] text-[14px] text-muted2 leading-snug">{s.label}</p>
+            </Reveal>
           ))}
         </div>
       </section>
 
-      {/* Division-wide announcement */}
-      <section className="px-6 sm:px-10 pb-20">
-        <div className="max-w-[1180px] mx-auto rounded-[28px] border border-white/10 bg-gradient-to-br from-purple/10 via-transparent to-gold/10 p-8 md:p-11">
-          <div className="grid grid-cols-1 lg:grid-cols-[1.4fr_1fr] gap-9 items-center">
-            <div>
-              <span className="inline-block px-3 py-1 rounded-full bg-gold/15 text-gold text-[11.5px] font-extrabold uppercase tracking-[0.14em]">
-                Division-wide announcement
-              </span>
-              <h2 className="mt-[18px] font-extrabold leading-[1.15] tracking-tight text-[clamp(24px,2.6vw,34px)]">
-                Any S3 controller in the division can fly and control here — starting now.
-              </h2>
-              <p className="max-w-[56ch] mt-3.5 text-muted leading-relaxed text-[15.5px]">
-                VATUSA2 has granted every home controller rated S3 or above inherent visiting privileges at
-                Anchorage — no activity requirement, no visiting roster, unless you're going for a Tier 2 endorsement.
-              </p>
-
-              <div className="flex items-center flex-wrap gap-x-6 gap-y-4 mt-6">
-                <Link to="/apply" className="inline-flex items-center gap-2 px-6 py-3.5 bg-gold hover:bg-goldLight text-navy font-bold text-[14.5px] rounded-full">
-                  Get started at ZAN <span aria-hidden="true">→</span>
+      {/* Index of the site */}
+      <section className="border-b border-white/10">
+        <div className="max-w-[1320px] mx-auto px-6 sm:px-10 py-14 sm:py-20">
+          <p className="eyebrow text-muted3">Index</p>
+          <ul className="mt-6 border-t border-white/15">
+            {index.map((item, i) => (
+              <li key={item.to} className="border-b border-white/15">
+                <Link
+                  to={item.to}
+                  className="group flex items-baseline gap-4 sm:gap-8 py-5 sm:py-7 transition-colors hover:bg-gold hover:text-navy -mx-6 px-6 sm:-mx-10 sm:px-10"
+                >
+                  <span className="eyebrow w-8 text-muted3 group-hover:text-navy/70">{String(i + 1).padStart(2, '0')}</span>
+                  <span className="display text-[clamp(38px,7vw,84px)] flex-1">{item.title}</span>
+                  <span className="hidden sm:block text-[15px] font-semibold text-muted2 group-hover:text-navy/80">{item.blurb}</span>
+                  <span aria-hidden="true" className="text-2xl sm:text-3xl transition-transform group-hover:translate-x-1">→</span>
                 </Link>
-              </div>
+              </li>
+            ))}
+          </ul>
+        </div>
+      </section>
 
-              <details className="mt-6 group">
-                <summary className="cursor-pointer list-none flex items-center gap-2 text-sm font-bold text-muted hover:text-gold">
-                  <span className="transition-transform group-open:rotate-90">▸</span>
-                  Read the full letter from VATUSA2
-                </summary>
-                <div className="mt-5 pl-6 border-l-2 border-white/10 text-muted leading-relaxed space-y-4 text-sm">
+      {/* Events as a departure board */}
+      <section id="events" className="border-b border-white/10">
+        <div className="max-w-[1320px] mx-auto px-6 sm:px-10 py-14 sm:py-20">
+          <div className="flex items-end justify-between gap-6 flex-wrap">
+            <h2 className="display text-[clamp(40px,6vw,80px)]">Next up</h2>
+            <Link to="/events" className="eyebrow text-gold hover:text-goldLight pb-2">All events →</Link>
+          </div>
+
+          <div className="mt-8 border-t border-white/15">
+            <div className="hidden md:grid grid-cols-[120px_130px_1fr_auto] gap-6 py-3 eyebrow text-muted3 border-b border-white/10">
+              <span>Date</span>
+              <span>Time (UTC)</span>
+              <span>Event</span>
+              <span className="w-[88px]" />
+            </div>
+
+            {events.length === 0 && (
+              <p className="eyebrow text-muted3 py-8 border-b border-white/10">No departures scheduled. Check back soon.</p>
+            )}
+
+            {events.map((event) => {
+              const start = new Date(event.start_time * 1000)
+              const month = start.toLocaleDateString('en-US', { month: 'short', timeZone: 'UTC' })
+              const day = start.toLocaleDateString('en-US', { day: '2-digit', timeZone: 'UTC' })
+              const weekday = start.toLocaleDateString('en-US', { weekday: 'short', timeZone: 'UTC' })
+              const time = start.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'UTC' }).replace(':', '')
+              return (
+                <Link
+                  key={event.id}
+                  to={`/events/${event.id}`}
+                  className="group grid grid-cols-[auto_1fr] md:grid-cols-[120px_130px_1fr_auto] gap-x-6 gap-y-1 items-center py-6 border-b border-white/10 hover:bg-white/[0.03] transition-colors"
+                >
+                  <span className="display text-[34px] md:text-[44px] text-gold leading-none">
+                    {day}
+                    <span className="ml-2 eyebrow !text-[11px] text-muted">{month}</span>
+                  </span>
+                  <span className="eyebrow text-teal md:order-none order-3 col-start-1 col-span-2 md:col-span-1 md:col-start-auto">{weekday} · {time}z</span>
+                  <span className="min-w-0 col-start-2 row-start-1 md:col-start-auto md:row-start-auto">
+                    <span className="block font-extrabold text-[19px] md:text-[22px] tracking-tight group-hover:text-gold transition-colors">{event.title}</span>
+                    <span className="block mt-1 text-[14.5px] text-muted2 line-clamp-1">{event.body}</span>
+                  </span>
+                  <span className="hidden md:flex items-center justify-end gap-4 w-[88px]">
+                    {event.banner_image_url && (
+                      <img src={event.banner_image_url} alt="" className="w-14 h-10 object-cover grayscale group-hover:grayscale-0 transition" />
+                    )}
+                    <span aria-hidden="true" className="text-xl transition-transform group-hover:translate-x-1">→</span>
+                  </span>
+                </Link>
+              )
+            })}
+          </div>
+        </div>
+      </section>
+
+      {/* Real Alaska: photos live in src/assets/photos (see the README there) */}
+      {['glacier', 'lake', 'aurora-person', 'bear'].every((n) => photoUrl(n)) && (
+        <section className="border-b border-white/10">
+          <div className="max-w-[1320px] mx-auto px-6 sm:px-10 py-14 sm:py-20">
+            <div className="flex items-end justify-between gap-x-8 gap-y-3 flex-wrap">
+              <h2 className="display text-[clamp(40px,6vw,80px)] max-w-[14ch]">What you're flying over</h2>
+              <p className="max-w-[34ch] text-[15px] text-muted2 leading-snug pb-2">
+                The airspace is a lot of nothing in the best possible way. Mountains, ice, water and very few runways.
+              </p>
+            </div>
+
+            <div className="mt-10 grid grid-cols-2 lg:grid-cols-12 gap-3">
+              <Shot name="aurora-person" label="Aurora" className="col-span-2 lg:col-span-5 lg:row-span-2 aspect-[4/5] lg:aspect-auto lg:min-h-[640px]" pos="50% 40%" />
+              <Shot name="glacier" label="Glacier" className="col-span-2 lg:col-span-7 aspect-[16/9] lg:aspect-auto lg:h-[320px]" />
+              <Shot name="lake" label="Autumn" className="col-span-1 lg:col-span-4 aspect-[4/5] lg:aspect-auto lg:h-[308px]" pos="40% 50%" />
+              <Shot name="bear" label="Locals" className="col-span-1 lg:col-span-3 aspect-[4/5] lg:aspect-auto lg:h-[308px]" pos="50% 30%" />
+            </div>
+            <p className="eyebrow text-muted3 mt-4">Photography: Unsplash contributors</p>
+          </div>
+        </section>
+      )}
+
+      {/* Division-wide notice */}
+      <section className="border-b border-white/10">
+        <div className="max-w-[1320px] mx-auto px-6 sm:px-10 py-14 sm:py-20 grid lg:grid-cols-12 gap-x-10 gap-y-8">
+          <div className="lg:col-span-3">
+            <p className="eyebrow text-gold">Division notice</p>
+            <p className="eyebrow text-muted3 mt-2">From VATUSA2</p>
+          </div>
+          <div className="lg:col-span-9">
+            <h2 className="display text-[clamp(34px,5vw,68px)] max-w-[20ch]">
+              Any S3 controller in the division can fly and control here. Starting now.
+            </h2>
+            <p className="max-w-[58ch] mt-6 text-muted leading-relaxed text-[17px]">
+              VATUSA2 has granted every home controller rated S3 or above inherent visiting privileges at Anchorage.
+              No activity requirement, no visiting roster, unless you're going for a Tier 2 endorsement.
+            </p>
+
+            <dl className="mt-8 grid grid-cols-1 sm:grid-cols-3 border-t border-white/15">
+              {[
+                ['S3+', 'Any home controller, division-wide', 'text-gold'],
+                ['2 hrs', 'Minimum, every 6 months', 'text-teal'],
+                ['No roster', 'Unless going for Tier 2', 'text-purple'],
+              ].map(([k, v, c], i) => (
+                <div key={k} className={`py-5 sm:pr-6 ${i > 0 ? 'sm:pl-6 sm:border-l border-white/10 border-t sm:border-t-0' : ''}`}>
+                  <dt className={`display text-[32px] ${c}`}>{k}</dt>
+                  <dd className="mt-2 text-[14px] text-muted2">{v}</dd>
+                </div>
+              ))}
+            </dl>
+
+            <Link
+              to="/apply"
+              className="mt-4 inline-flex items-center gap-3 px-7 py-4 bg-gold hover:bg-goldLight text-navy font-extrabold text-[15px] rounded-[3px]"
+            >
+              Get started at ZAN <span aria-hidden="true">→</span>
+            </Link>
+
+            <details className="mt-10 group max-w-[70ch]">
+              <summary className="cursor-pointer list-none eyebrow text-muted hover:text-gold flex items-center gap-3">
+                <span className="transition-transform group-open:rotate-90" aria-hidden="true">▸</span>
+                Read the full letter
+              </summary>
+                <div className="mt-5 pl-6 border-l border-white/20 text-muted leading-relaxed space-y-4 text-sm">
                   <p>
                     We are proud to offer both our pilot and controller members memorable experiences
                     across our 22 subdivisions. Each subdivision has its own culture, unique qualities,
@@ -149,75 +352,13 @@ function Home() {
                     We will also seek to host events in ZAN in the future, allowing our members to get
                     together and display the cumulative power of the division! If you have any questions,
                     please feel free to reach out to Brandon Wening, VATUSA2, via{' '}
-                    <a href="mailto:vatusa2@vatusa.net" className="text-gold hover:underline">
+                    <a href="mailto:vatusa2@vatusa.net" className="text-gold underline underline-offset-4">
                       vatusa2@vatusa.net
                     </a>
                     . See you on the scopes!
                   </p>
                 </div>
-              </details>
-            </div>
-
-            <div className="flex flex-col gap-2.5">
-              <div className="flex items-baseline gap-3 px-5 py-4 rounded-2xl bg-white/[0.05]">
-                <span className="text-2xl font-extrabold whitespace-nowrap text-gold">S3+</span>
-                <span className="text-[13.5px] font-semibold text-muted2">Any home controller, division-wide</span>
-              </div>
-              <div className="flex items-baseline gap-3 px-5 py-4 rounded-2xl bg-white/[0.05]">
-                <span className="text-2xl font-extrabold whitespace-nowrap text-teal">2 hrs</span>
-                <span className="text-[13.5px] font-semibold text-muted2">Minimum, every 6 months</span>
-              </div>
-              <div className="flex items-baseline gap-3 px-5 py-4 rounded-2xl bg-white/[0.05]">
-                <span className="text-2xl font-extrabold whitespace-nowrap text-purple">No roster</span>
-                <span className="text-[13.5px] font-semibold text-muted2">Unless going for Tier 2</span>
-              </div>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      {/* Events */}
-      <section id="events" className="px-6 sm:px-10 pb-20">
-        <div className="max-w-[1180px] mx-auto">
-          <div className="flex items-baseline gap-5 flex-wrap">
-            <h2 className="font-extrabold leading-tight tracking-tight text-[clamp(28px,3vw,40px)]">Next up</h2>
-            <Link to="/events" className="ml-auto font-bold text-[14.5px] text-gold hover:text-goldLight">All events →</Link>
-          </div>
-
-          {events.length === 0 && (
-            <p className="text-muted mt-7">No upcoming events right now — check back soon.</p>
-          )}
-
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-[18px] mt-7">
-            {events.map((event, i) => {
-              const start = new Date(event.start_time * 1000)
-              const month = start.toLocaleDateString('en-US', { month: 'short', timeZone: 'UTC' })
-              const day = start.toLocaleDateString('en-US', { day: '2-digit', timeZone: 'UTC' })
-              const weekday = start.toLocaleDateString('en-US', { weekday: 'short', timeZone: 'UTC' })
-              const time = start.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'UTC' }).replace(':', '')
-              return (
-                <Link
-                  key={event.id}
-                  to={`/events/${event.id}`}
-                  className="block rounded-3xl bg-[#0A1330] hover:bg-[#0D183C] border border-white/[0.06] overflow-hidden"
-                >
-                  <div className={`relative h-[150px] bg-gradient-to-br ${EVENT_FALLBACKS[i % EVENT_FALLBACKS.length]}`}>
-                    {event.banner_image_url && (
-                      <img src={event.banner_image_url} alt="" className="absolute inset-0 w-full h-full object-cover" />
-                    )}
-                    <div className="absolute left-5 top-5 px-3.5 py-2 rounded-[14px] bg-navy/70 text-center leading-[1.1]">
-                      <div className="text-[11px] font-extrabold uppercase tracking-[0.1em] text-teal">{month}</div>
-                      <div className="text-2xl font-extrabold">{day}</div>
-                    </div>
-                  </div>
-                  <div className="px-6 pt-5 pb-[26px]">
-                    <div className="text-[13px] font-extrabold text-teal">{weekday} · {time}z</div>
-                    <h3 className="mt-2.5 font-extrabold text-xl tracking-tight">{event.title}</h3>
-                    <p className="mt-2 text-[14.5px] text-muted leading-relaxed line-clamp-2">{event.body}</p>
-                  </div>
-                </Link>
-              )
-            })}
+            </details>
           </div>
         </div>
       </section>
@@ -225,56 +366,61 @@ function Home() {
       {/* Weather */}
       <Weather />
 
-      {/* Airspace */}
-      <section id="airspace" className="px-6 sm:px-10 pb-20">
-        <div className="max-w-[1180px] mx-auto pt-[72px] border-t border-white/[0.14] grid grid-cols-1 lg:grid-cols-2 gap-12 items-center">
-          <div>
-            <h2 className="max-w-[16ch] font-extrabold leading-[1.05] tracking-tight text-[clamp(30px,3.6vw,48px)]">
-              Flat maps lie about Alaska.
-            </h2>
-            <p className="max-w-[50ch] mt-[18px] text-muted leading-relaxed text-[16.5px]">
-              Look down at the pole instead and the point of this place is obvious — Asia to North America is a curve over the top, and the curve lands in our airspace.
-            </p>
-            <p className="max-w-[40ch] mt-[22px] font-extrabold text-[19px] leading-snug">
+      {/* Quote band: a photo slot (src/assets/photos/quote.jpg) */}
+      <Photo name="quote" treatment="color" className="border-b border-white/10">
+        <div className="max-w-[1320px] mx-auto px-6 sm:px-10 py-24 sm:py-36 lg:py-44">
+          <Reveal>
+            <p className="eyebrow text-gold">180° W / 180° E</p>
+            <p className="display mt-6 text-[clamp(44px,8.6vw,132px)] max-w-[13ch]">
               The only center that can hand you off <span className="text-gold">into tomorrow.</span>
-              <span className="block mt-1.5 font-semibold text-[14.5px] text-muted2">
-                Cross 180° westbound and you lose a day.
-              </span>
             </p>
-          </div>
+            <p className="mt-8 text-[17px] text-muted max-w-[40ch]">Cross 180° westbound and you lose a day.</p>
+          </Reveal>
+        </div>
+      </Photo>
 
-          <div className="flex flex-col gap-3">
-            <div className="px-6 py-5 rounded-[20px] bg-white/[0.04] border-l-[3px] border-purple">
-              <div className="font-extrabold text-base">Arctic CTA</div>
-              <div className="mt-1 text-sm font-semibold text-muted2 leading-normal">Polar 1 · 2 · 3 · 4, all the way to 90° N.</div>
-            </div>
-            <div className="px-6 py-5 rounded-[20px] bg-white/[0.04] border-l-[3px] border-gold">
-              <div className="font-extrabold text-base">Anchorage Center</div>
-              <div className="mt-1 text-sm font-semibold text-muted2 leading-normal">Alaska, the Panhandle and the Aleutian chain.</div>
-            </div>
-            <div className="px-6 py-5 rounded-[20px] bg-white/[0.04] border-l-[3px] border-teal">
-              <div className="font-extrabold text-base">Oceanic</div>
-              <div className="mt-1 text-sm font-semibold text-muted2 leading-normal">Non-radar. NOPAC tracks, Asia to North America.</div>
-            </div>
+      {/* Join: a photo band (src/assets/photos/join.jpg), then the two ways in on solid navy */}
+      <Photo name="join" id="join" pos="78% 12%" className="border-t border-white/10">
+        <div className="max-w-[1320px] mx-auto px-6 sm:px-10 pt-52 sm:pt-72 lg:pt-[22rem] pb-8 sm:pb-10">
+          <h2 className="display text-[clamp(44px,7vw,104px)]">Two ways in</h2>
+        </div>
+      </Photo>
+
+      <section className="border-t border-white/10">
+        <div className="max-w-[1320px] mx-auto px-6 sm:px-10 grid md:grid-cols-2">
+          <div className="py-10 sm:py-14 md:pr-12 border-b md:border-b-0 border-white/15">
+            <h3 className="display text-[clamp(44px,6vw,84px)] text-ink">Fly it</h3>
+            <p className="mt-4 max-w-[44ch] text-muted leading-relaxed text-[17px]">
+              Half our airspace is non-radar, so you will make position reports and mean it. Charts, routes and the NOPAC tracks are all here.
+            </p>
+            <Link to="/files" className="mt-7 inline-flex items-center gap-3 px-7 py-4 bg-gold hover:bg-goldLight text-navy font-extrabold text-[15px] rounded-[3px]">
+              Pilot resources <span aria-hidden="true">→</span>
+            </Link>
+          </div>
+          <div className="py-10 sm:py-14 md:pl-12 md:border-l border-white/15">
+            <h3 className="display text-[clamp(44px,6vw,84px)] text-ink">Control it</h3>
+            <p className="mt-4 max-w-[44ch] text-muted leading-relaxed text-[17px]">
+              Train here and you learn oceanic procedure, non-radar separation and terrain, the things most facilities never touch. Visiting controllers welcome from S3.
+            </p>
+            <Link to="/apply" className="mt-7 inline-flex items-center gap-3 px-7 py-4 border border-white/40 hover:border-gold hover:text-gold text-ink font-extrabold text-[15px] rounded-[3px]">
+              Apply to ZAN <span aria-hidden="true">→</span>
+            </Link>
           </div>
         </div>
-      </section>
-
-      {/* Join */}
-      <section id="join" className="px-6 sm:px-10 pb-24">
-        <div className="max-w-[1180px] mx-auto">
-          <h2 className="font-extrabold leading-tight tracking-tight text-[clamp(28px,3vw,40px)]">Two ways in.</h2>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-[18px] mt-7">
-            <div className="px-[34px] py-8 rounded-3xl bg-white/[0.04]">
-              <h3 className="font-extrabold text-[22px] tracking-tight">Fly it</h3>
-              <p className="mt-3 text-muted leading-relaxed text-[15.5px]">Half our airspace is non-radar, so you will make position reports and mean it. Charts, routes and the NOPAC tracks are all here.</p>
-              <Link to="/files" className="inline-flex mt-[22px] px-6 py-3.5 rounded-full bg-gold hover:bg-goldLight text-navy font-bold text-[14.5px]">Pilot resources</Link>
+        <div className="border-t border-white/15">
+          <div className="max-w-[1320px] mx-auto px-6 sm:px-10 py-8 sm:py-10 flex flex-col sm:flex-row sm:items-center gap-5 sm:gap-10">
+            <div>
+              <p className="eyebrow text-muted2">Community</p>
+              <p className="display mt-2 text-[clamp(30px,4vw,48px)] text-ink">Questions? The Discord is where we are.</p>
             </div>
-            <div className="px-[34px] py-8 rounded-3xl bg-white/[0.04]">
-              <h3 className="font-extrabold text-[22px] tracking-tight">Control it</h3>
-              <p className="mt-3 text-muted leading-relaxed text-[15.5px]">Train here and you learn oceanic procedure, non-radar separation and terrain — the things most facilities never touch. Visiting controllers welcome from S3.</p>
-              <Link to="/apply" className="inline-flex mt-[22px] px-6 py-3.5 rounded-full border border-white/30 hover:border-white hover:bg-white/[0.06] text-ink font-bold text-[14.5px]">Apply to ZAN</Link>
-            </div>
+            <a
+              href={DISCORD_INVITE}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="sm:ml-auto inline-flex items-center gap-3 px-7 py-4 border border-white/40 hover:border-gold hover:text-gold text-ink font-extrabold text-[15px] rounded-[3px] whitespace-nowrap self-start sm:self-auto"
+            >
+              Join the Discord <span aria-hidden="true">↗</span>
+            </a>
           </div>
         </div>
       </section>

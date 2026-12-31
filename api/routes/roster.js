@@ -4,7 +4,7 @@ import {
   getAllInitials, assignInitialsIfNeeded, seedRealInitials, setInitials, getInitials,
   getAllRoles, addRole, removeRole, getAllStatuses, setMemberStatus, MEMBER_STATUSES,
 } from '../db.js'
-import { getHighestRole, ALL_ROLES, getRoleLevel } from '../utils/roles.js'
+import { getHighestRole, sortRoles, ALL_ROLES, getRoleLevel } from '../utils/roles.js'
 import { requireRole } from '../middleware/auth.js'
 import { parseCid } from '../utils/validate.js'
 
@@ -55,6 +55,7 @@ router.get('/', async (req, res) => {
       lname: member.lname,
       rating: member.rating_short,
       role: getHighestRole(allRoles[member.cid]) ?? null,
+      roles: sortRoles(allRoles[member.cid]),
       membership: member.membership,
       endorsements: allEndorsements[member.cid] || [],
       initials: allInitials[member.cid] || '??',

@@ -253,22 +253,65 @@ export function submitFeedback({ controllerCid, position, rating, comments, pilo
   `).run(controllerCid || null, position || null, rating, comments || null, pilotCid, pilotName, pilotCallsign || null)
 }
 
+// What can happen to a piece of feedback:
+//   new       - nobody has looked at it yet
+//   published - accepted, and shown to the controller it's about
+//   private   - accepted and kept for staff, but not shown to the controller
+//   declined  - not accepted
+export const FEEDBACK_STATUSES = ['new', 'published', 'private', 'declined']
+
+const feedbackColumns = db.prepare('PRAGMA table_info(feedback)').all().map((c) => c.name)
+for (const [name, type] of [['decided_by', 'INTEGER'], ['decided_by_name', 'TEXT'], ['decided_at', 'TEXT']]) {
+  if (!feedbackColumns.includes(name)) db.exec(`ALTER TABLE feedback ADD COLUMN ${name} ${type}`)
+}
+// Before these outcomes existed, "reviewed" meant the controller could see it. General feedback
+// isn't about anyone, so there was nobody to publish it to.
+db.exec(`
+  UPDATE feedback SET status = CASE WHEN controller_cid IS NULL THEN 'private' ELSE 'published' END
+  WHERE status = 'reviewed'
+`)
+
 export function getAllFeedback() {
-  return db.prepare('SELECT * FROM feedback ORDER BY created_at DESC').all()
+  return db.prepare('SELECT * FROM feedback ORDER BY created_at DESC, id DESC').all()
 }
 
-export function getReviewedFeedbackForController(cid) {
-  return db.prepare(
-    "SELECT * FROM feedback WHERE controller_cid = ? AND status = 'reviewed' ORDER BY created_at DESC"
-  ).all(cid)
+export function getFeedback(id) {
+  return db.prepare('SELECT * FROM feedback WHERE id = ?').get(id)
 }
 
+// For the controller themselves: published only, and never who wrote it or who decided it.
+export function getPublishedFeedbackFor(cid) {
+  return db.prepare(`
+    SELECT id, position, rating, comments, created_at FROM feedback
+    WHERE controller_cid = ? AND status = 'published' ORDER BY created_at DESC, id DESC
+  `).all(cid)
+}
+
+// For senior staff looking at a controller: everything accepted, published or not.
+export function getAcceptedFeedbackFor(cid) {
+  return db.prepare(`
+    SELECT * FROM feedback
+    WHERE controller_cid = ? AND status IN ('published', 'private') ORDER BY created_at DESC, id DESC
+  `).all(cid)
+}
+
+// For the pilot who wrote it. Leaves out the outcome, which is between staff.
 export function getFeedbackByPilot(cid) {
-  return db.prepare('SELECT * FROM feedback WHERE pilot_cid = ? ORDER BY created_at DESC').all(cid)
+  return db.prepare(`
+    SELECT id, controller_cid, position, rating, comments, created_at FROM feedback
+    WHERE pilot_cid = ? ORDER BY created_at DESC, id DESC
+  `).all(cid)
 }
 
-export function markFeedbackReviewed(id) {
-  db.prepare("UPDATE feedback SET status = 'reviewed' WHERE id = ?").run(id)
+// Only changes it if it still has the status the person deciding was looking at, so two staff
+// can't silently overwrite each other. Returns whether it changed.
+export function setFeedbackStatus(id, { from, status, decidedBy, decidedByName }) {
+  const reopening = status === 'new'
+  return db.prepare(`
+    UPDATE feedback
+    SET status = ?, decided_by = ?, decided_by_name = ?, decided_at = ${reopening ? 'NULL' : "datetime('now')"}
+    WHERE id = ? AND status = ?
+  `).run(status, reopening ? null : decidedBy, reopening ? null : decidedByName, id, from).changes > 0
 }
 
 // ---------- Applications ----------
@@ -294,17 +337,66 @@ export function submitApplication({ cid, fname, lname, email, facility, rating, 
   `).run(cid, fname, lname, email || null, facility || null, rating || null, reason || null)
 }
 
+// Databases created before the archive existed don't have the decision columns yet. Anything
+// decided back then keeps its status, with nobody recorded as having decided it.
+const applicationColumns = db.prepare('PRAGMA table_info(applications)').all().map((c) => c.name)
+for (const [name, type] of [
+  ['decided_by', 'INTEGER'],
+  ['decided_by_name', 'TEXT'],
+  ['decided_at', 'TEXT'],
+  ['decision_note', 'TEXT'],
+]) {
+  if (!applicationColumns.includes(name)) db.exec(`ALTER TABLE applications ADD COLUMN ${name} ${type}`)
+}
+
+export function getApplication(id) {
+  return db.prepare('SELECT * FROM applications WHERE id = ?').get(id)
+}
+
+// Oldest first: whoever has waited longest is at the top of the queue.
 export function getPendingApplications() {
-  return db.prepare("SELECT * FROM applications WHERE status = 'pending' ORDER BY created_at DESC").all()
+  return db.prepare("SELECT * FROM applications WHERE status = 'pending' ORDER BY created_at ASC, id ASC").all()
+}
+
+// Everything already decided, most recent decision first.
+export function getArchivedApplications() {
+  return db.prepare(`
+    SELECT * FROM applications
+    WHERE status != 'pending'
+    ORDER BY COALESCE(decided_at, created_at) DESC, id DESC
+  `).all()
+}
+
+// For the applicant: how their latest application stands. Leaves out the staff note and who
+// decided, which stay between staff.
+export function getLatestApplicationFor(cid) {
+  return db.prepare(`
+    SELECT status, created_at, decided_at FROM applications
+    WHERE cid = ? ORDER BY id DESC LIMIT 1
+  `).get(cid) ?? null
 }
 
 export function hasPendingApplication(cid) {
   return !!db.prepare("SELECT 1 FROM applications WHERE cid = ? AND status = 'pending' LIMIT 1").get(cid)
 }
 
-// Returns how many rows changed, so callers can tell "no such application" from success.
-export function updateApplicationStatus(id, status) {
-  return db.prepare('UPDATE applications SET status = ? WHERE id = ?').run(status, id).changes
+// Moves a pending application into the archive. Only touches it while it's still pending, so if
+// two staff decide at the same moment the first one stands. Returns whether it was changed.
+export function decideApplication(id, { status, decidedBy, decidedByName, note }) {
+  return db.prepare(`
+    UPDATE applications
+    SET status = ?, decided_by = ?, decided_by_name = ?, decided_at = datetime('now'), decision_note = ?
+    WHERE id = ? AND status = 'pending'
+  `).run(status, decidedBy, decidedByName, note || null, id).changes > 0
+}
+
+// Puts an archived application back in the queue and clears the old decision.
+export function reopenApplication(id) {
+  return db.prepare(`
+    UPDATE applications
+    SET status = 'pending', decided_by = NULL, decided_by_name = NULL, decided_at = NULL, decision_note = NULL
+    WHERE id = ? AND status != 'pending'
+  `).run(id).changes > 0
 }
 
 // ---------- Events ----------

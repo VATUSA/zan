@@ -3,6 +3,7 @@ import { API_URL, VATSIM_AUTH_URL, VATSIM_CLIENT_ID, VATSIM_REDIRECT_URI, missin
 
 const AuthContext = createContext(null)
 const OAUTH_STATE_KEY = 'vatsim_oauth_state'
+const RETURN_TO_KEY = 'vatsim_return_to'
 
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null)
@@ -50,13 +51,21 @@ export function AuthProvider({ children }) {
       if (!response.ok) {
         setError(data.error || 'Something went wrong')
       } else {
+        // VATSIM always sends people back to the home page, so take them on to wherever they
+        // pressed Login. The session cookie is set by now, so a normal page load picks it up.
+        // Building it from our own origin means it can never lead to another site.
+        const returnTo = sessionStorage.getItem(RETURN_TO_KEY)
+        sessionStorage.removeItem(RETURN_TO_KEY)
+        if (returnTo && returnTo !== window.location.pathname) {
+          window.location.replace(window.location.origin + returnTo)
+          return
+        }
         setUser(data)
       }
     } catch {
       setError('Could not reach backend server')
-    } finally {
-      setLoading(false)
     }
+    setLoading(false)
   }
 
   useEffect(() => {
@@ -97,6 +106,7 @@ export function AuthProvider({ children }) {
     // ties the callback to the login this browser actually started.
     const state = crypto.randomUUID()
     sessionStorage.setItem(OAUTH_STATE_KEY, state)
+    sessionStorage.setItem(RETURN_TO_KEY, window.location.pathname + window.location.search)
 
     const params = new URLSearchParams({
       client_id: VATSIM_CLIENT_ID,

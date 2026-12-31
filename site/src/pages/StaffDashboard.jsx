@@ -1,183 +1,221 @@
-import { useState, useEffect } from 'react'
+import { useCallback, useEffect, useState } from 'react'
+import { Link, useSearchParams } from 'react-router-dom'
 import Navbar from '../components/Navbar'
 import Footer from '../components/Footer'
 import UserSearch from '../components/UserSearch'
+import ApplicationQueue from '../components/staff/ApplicationQueue'
+import ApplicationArchive from '../components/staff/ApplicationArchive'
+import FeedbackPanel from '../components/staff/FeedbackPanel'
+import { Empty, Notice, Outcome, PanelHeading, Segments } from '../components/ui'
 import { useAuth } from '../context/AuthContext'
-import { Link } from 'react-router-dom'
-import { API_URL } from '../config'
 import { apiGet } from '../utils/api'
+import { formatDate, timeAgo } from '../utils/dates'
+import { JUNIOR_STAFF, hasMinimumRole } from '../utils/roles'
 
-const TABS = ['overview', 'users']
+const VIEWS = ['overview', 'applications', 'feedback', 'members']
 
 function StaffDashboard() {
   const { user } = useAuth()
-  const [tab, setTab] = useState('overview')
+  // Every staff role can open the dashboard, but training staff don't see applications. The API
+  // enforces all of these limits too.
+  const canSeeApplications = hasMinimumRole(user?.zanRole, JUNIOR_STAFF)
+  const canDecide = hasMinimumRole(user?.zanRole, 'TA')
+  const canManageEvents = hasMinimumRole(user?.zanRole, 'EC')
+
+  // The view lives in the URL, so refresh, back and shared links all land in the same place.
+  const [params, setParams] = useSearchParams()
+  const requested = params.get('view')
+  const allowed = VIEWS.includes(requested) && (requested !== 'applications' || canSeeApplications)
+  const view = allowed ? requested : 'overview'
+  const archived = params.get('show') === 'archive'
+  const go = (nextView, show) => setParams({ view: nextView, ...(show && { show }) })
+
   const [stats, setStats] = useState(null)
-  const [feedback, setFeedback] = useState([])
-  const [applications, setApplications] = useState([])
-  const [error, setError] = useState(null)
+  const [pending, setPending] = useState(null)
+  const [archive, setArchive] = useState(null)
+  const [feedback, setFeedback] = useState(null)
+  const [failed, setFailed] = useState({})
 
-  const load = () => {
-    if (!user) return
-    apiGet('/api/admin/stats').then(setStats).catch(() => setStats(null))
-    apiGet('/api/feedback').then(setFeedback).catch(() => setError('Could not load feedback'))
-    apiGet('/api/apply/pending').then(setApplications).catch(() => setError('Could not load applications'))
-  }
-
-  useEffect(load, [user])
-
-  const reviewFeedback = async (id) => {
-    const response = await fetch(`${API_URL}/api/feedback/${id}/reviewed`, {
-      method: 'PUT',
-      credentials: 'include',
-    })
-    if (!response.ok) {
-      alert('Could not mark feedback reviewed')
-      return
+  const load = useCallback(() => {
+    const fetchInto = (key, path, set) =>
+      apiGet(path)
+        .then((data) => { set(data); setFailed((f) => ({ ...f, [key]: false })) })
+        .catch(() => setFailed((f) => ({ ...f, [key]: true })))
+    fetchInto('members', '/api/admin/stats', setStats)
+    if (canSeeApplications) {
+      fetchInto('pending applications', '/api/apply/pending', setPending)
+      fetchInto('archive', '/api/apply/archive', setArchive)
     }
-    load()
-  }
+    fetchInto('feedback', '/api/feedback', setFeedback)
+  }, [canSeeApplications])
 
-  const decideApplication = async (id, status) => {
-    const response = await fetch(`${API_URL}/api/apply/${id}/status`, {
-      method: 'PUT',
-      credentials: 'include',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ status }),
-    })
-    if (!response.ok) {
-      alert('Could not update application')
-      return
-    }
-    load()
-  }
+  useEffect(load, [load])
+
+  const newFeedback = feedback?.filter((f) => f.status === 'new')
+  const oldFeedback = feedback?.filter((f) => f.status !== 'new')
+  const failures = Object.keys(failed).filter((k) => failed[k])
+
+  const nav = [
+    { id: 'overview', label: 'Overview' },
+    ...(canSeeApplications ? [{ id: 'applications', label: 'Applications', count: pending?.length }] : []),
+    { id: 'feedback', label: 'Feedback', count: newFeedback?.length },
+    { id: 'members', label: 'Members' },
+  ]
 
   return (
-    <div className="min-h-screen bg-navy text-ink font-mulish">
+    <div className="min-h-screen flex flex-col bg-navy text-ink font-mulish">
       <Navbar />
 
-      <div className="max-w-[1000px] mx-auto px-6 sm:px-6 sm:px-10 py-10 sm:py-16">
-        <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight mb-2">Staff Dashboard</h1>
-        <p className="text-muted mb-10">Command center for ARTCC staff.</p>
+      <main className="flex-1 w-full max-w-[1320px] mx-auto px-6 sm:px-10 pt-8 sm:pt-12 pb-20">
+        <h1 className="display text-[clamp(44px,7vw,88px)]">Staff dashboard</h1>
 
-        {error && <p className="text-red-400 mb-8">{error}</p>}
+        <div className="mt-8 sm:mt-12 grid lg:grid-cols-[210px_minmax(0,1fr)] gap-x-16 gap-y-10">
+          <nav aria-label="Staff dashboard" className="lg:sticky lg:top-28 lg:self-start -mx-6 px-6 sm:mx-0 sm:px-0 overflow-x-auto">
+            <ul className="flex lg:block border-b lg:border-b-0 border-white/15 min-w-max lg:min-w-0">
+              {nav.map((n) => (
+                <li key={n.id}>
+                  <button
+                    type="button"
+                    onClick={() => go(n.id)}
+                    aria-current={view === n.id ? 'page' : undefined}
+                    className={`w-full flex items-center gap-3 px-3.5 sm:px-4 py-3 text-[15px] font-bold border-b-[3px] lg:border-b-0 lg:border-l-[3px] ${
+                      view === n.id ? 'border-gold text-ink' : 'border-transparent lg:border-white/10 text-muted2 hover:text-ink'
+                    }`}
+                  >
+                    {n.label}
+                    {n.count > 0 && <span className="lg:ml-auto font-mono font-medium text-[12px] px-1.5 py-0.5 rounded-[2px] bg-gold text-navy">{n.count}</span>}
+                  </button>
+                </li>
+              ))}
+            </ul>
+            <ul className="hidden lg:block mt-8 pl-[19px] space-y-3 text-[14px] font-semibold text-muted2">
+              {canDecide && <li><Link to="/files/admin" className="hover:text-ink">Manage files</Link></li>}
+              <li><Link to="/events" className="hover:text-ink">{canManageEvents ? 'Manage events' : 'Events'}</Link></li>
+              <li><Link to="/roster" className="hover:text-ink">Roster</Link></li>
+            </ul>
+          </nav>
 
-        <div className="flex border-b border-white/10 mb-8 sm:mb-10">
-          {TABS.map((t) => (
-            <button
-              key={t}
-              onClick={() => setTab(t)}
-              className={`px-5 py-3 font-bold text-sm uppercase tracking-wide border-b-2 -mb-px ${
-                tab === t ? 'border-gold text-ink' : 'border-transparent text-muted2 hover:text-ink'
-              }`}
-            >
-              {t}
-            </button>
-          ))}
-        </div>
-
-        {tab === 'users' && <UserSearch />}
-
-        {tab === 'overview' && (
-          <>
-            {stats && (
-              <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 mb-10 sm:mb-14 [&>*:last-child:nth-child(odd)]:col-span-2 sm:[&>*:last-child:nth-child(odd)]:col-span-1">
-                <StatCard label="Home" value={stats.homeMembers} />
-                <StatCard label="Visiting" value={stats.visitingMembers} />
-                <StatCard label="Staff" value={stats.staffCount} />
-                <StatCard label="Pending apps" value={stats.pendingApplications} highlight={stats.pendingApplications > 0} />
-                <StatCard label="New feedback" value={stats.newFeedback} highlight={stats.newFeedback > 0} />
-              </div>
+          <div className="min-w-0">
+            {failures.length > 0 && (
+              <div className="mb-8 -mt-5"><Notice>Couldn't load: {failures.join(', ')}. Refresh to try again.</Notice></div>
             )}
 
-            <section className="mb-12 sm:mb-16">
-              <h2 className="text-xl font-extrabold tracking-tight mb-5">
-                Pending Applications <span className="text-muted2 font-normal">({applications.length})</span>
-              </h2>
-              {applications.length === 0 && <p className="text-muted2">No pending applications.</p>}
-              <div className="space-y-3">
-                {applications.map((a) => (
-                  <div key={a.id} className="rounded-xl bg-white/[0.04] p-5 flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4">
-                    <div>
-                      <div className="font-bold">
-                        {a.fname} {a.lname} <span className="text-muted3 font-normal">({a.cid}/{a.rating})</span>
-                      </div>
-                      <div className="text-sm text-muted2 mt-1">From {a.facility}</div>
-                      {a.reason && <p className="text-sm mt-2 max-w-[500px]">{a.reason}</p>}
-                    </div>
-                    <div className="flex gap-2 sm:shrink-0">
-                      <button
-                        onClick={() => decideApplication(a.id, 'approved')}
-                        className="px-4 py-2 rounded-lg bg-teal/20 text-teal text-sm font-bold hover:bg-teal/30"
-                      >
-                        Approve
-                      </button>
-                      <button
-                        onClick={() => decideApplication(a.id, 'denied')}
-                        className="px-4 py-2 rounded-lg bg-red-500/20 text-red-300 text-sm font-bold hover:bg-red-500/30"
-                      >
-                        Deny
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </section>
+            {view === 'overview' && (
+              <Overview stats={stats} pending={pending} archive={archive} newFeedback={newFeedback} go={go} canDecide={canDecide} canSeeApplications={canSeeApplications} />
+            )}
 
-            <section>
-              <h2 className="text-xl font-extrabold tracking-tight mb-5">
-                Feedback <span className="text-muted2 font-normal">({feedback.filter((f) => f.status === 'new').length} new)</span>
-              </h2>
-              <div className="space-y-3">
-                {feedback.map((f) => (
-                  <div
-                    key={f.id}
-                    className={`rounded-xl p-5 ${f.status === 'new' ? 'bg-gold/[0.06] border border-gold/20' : 'bg-white/[0.04]'}`}
-                  >
-                    <div className="flex justify-between items-start gap-3">
-                      <div>
-                        <span className="font-bold text-gold">{f.rating}</span>
-                        {f.controller_cid && (
-                          <Link to={`/roster/member/${f.controller_cid}`} className="ml-2 text-sm text-teal hover:underline">
-                            re: controller #{f.controller_cid}
-                          </Link>
-                        )}
-                        {!f.controller_cid && <span className="ml-2 text-sm text-muted2">General feedback</span>}
-                      </div>
-                      <span className="text-xs text-muted3 shrink-0">{new Date(f.created_at).toLocaleDateString()}</span>
-                    </div>
-                    {f.position && <div className="text-sm text-muted2 mt-1">{f.position}</div>}
-                    {f.comments && <p className="text-sm mt-2">{f.comments}</p>}
-                    <div className="text-xs text-muted3 mt-2">
-                      From {f.pilot_name} (CID {f.pilot_cid})
-                    </div>
-                    {f.status === 'new' && (
-                      <button
-                        onClick={() => reviewFeedback(f.id)}
-                        className="mt-3 text-xs font-bold text-teal hover:underline"
-                      >
-                        Mark reviewed
-                      </button>
-                    )}
-                  </div>
-                ))}
-              </div>
-            </section>
-          </>
-        )}
-      </div>
+            {view === 'applications' && (
+              <section>
+                <PanelHeading title="Applications">
+                  <Segments
+                    label="Applications to show"
+                    value={archived ? 'archive' : 'pending'}
+                    onChange={(v) => go('applications', v === 'archive' ? 'archive' : undefined)}
+                    options={[
+                      { value: 'pending', label: 'Pending', count: pending?.length },
+                      { value: 'archive', label: 'Archive', count: archive?.length },
+                    ]}
+                  />
+                </PanelHeading>
+                {archived
+                  ? archive && <ApplicationArchive applications={archive} onChange={load} canDecide={canDecide} />
+                  : pending && <ApplicationQueue applications={pending} onChange={load} canDecide={canDecide} />}
+              </section>
+            )}
+
+            {view === 'feedback' && (
+              <section>
+                <PanelHeading title="Feedback">
+                  <Segments
+                    label="Feedback to show"
+                    value={archived ? 'archive' : 'new'}
+                    onChange={(v) => go('feedback', v === 'archive' ? 'archive' : undefined)}
+                    options={[
+                      { value: 'new', label: 'New', count: newFeedback?.length },
+                      { value: 'archive', label: 'Reviewed', count: oldFeedback?.length },
+                    ]}
+                  />
+                </PanelHeading>
+                {feedback && <FeedbackPanel feedback={archived ? oldFeedback : newFeedback} reviewed={archived} onChange={load} canDecide={canDecide} />}
+              </section>
+            )}
+
+            {view === 'members' && (
+              <section>
+                <PanelHeading title="Members" />
+                <UserSearch />
+              </section>
+            )}
+          </div>
+        </div>
+      </main>
 
       <Footer />
     </div>
   )
 }
 
-function StatCard({ label, value, highlight }) {
+function Overview({ stats, pending, archive, newFeedback, go, canDecide, canSeeApplications }) {
+  const loaded = newFeedback && (pending || !canSeeApplications)
+  const waiting = loaded ? (pending?.length ?? 0) + newFeedback.length : 0
+
   return (
-    <div className={`rounded-2xl p-5 ${highlight ? 'bg-gold/[0.08] border border-gold/20' : 'bg-white/[0.04]'}`}>
-      <div className={`text-3xl font-extrabold ${highlight ? 'text-gold' : 'text-ink'}`}>{value}</div>
-      <div className="text-xs font-semibold text-muted2 uppercase tracking-wide mt-1">{label}</div>
-    </div>
+    <>
+      <section>
+        <PanelHeading title={!loaded ? 'Waiting' : waiting === 0 ? 'All caught up' : `${waiting} waiting${canDecide ? ' on you' : ''}`} />
+        {loaded && waiting === 0 && <Empty>{canSeeApplications ? 'No pending applications and no new feedback.' : 'No new feedback.'}</Empty>}
+        <ul>
+          {pending?.slice(0, 5).map((a) => (
+            <QueueItem key={`a${a.id}`} onClick={() => go('applications')} kind="Visiting application" title={`${a.fname} ${a.lname}`} detail={`${a.rating} from ${a.facility}`} when={timeAgo(a.created_at)} />
+          ))}
+          {newFeedback?.slice(0, 5).map((f) => (
+            <QueueItem key={`f${f.id}`} onClick={() => go('feedback')} kind="Feedback" title={f.controller_cid ? `Controller ${f.controller_cid}` : f.position ? `Controller on ${f.position}` : 'General feedback'} detail={`Rated ${f.rating.toLowerCase()} by ${f.pilot_name}`} when={timeAgo(f.created_at)} />
+          ))}
+        </ul>
+      </section>
+
+      <section className="mt-14 grid grid-cols-3 border-y border-white/15 divide-x divide-white/15" aria-label="Facility numbers">
+        {[['Home controllers', stats?.homeMembers], ['Visitors', stats?.visitingMembers], ['Staff', stats?.staffCount]].map(([label, value]) => (
+          <div key={label} className="py-6 px-3 sm:px-6 first:pl-0">
+            <div className="display text-[clamp(34px,5vw,56px)]">{value ?? '-'}</div>
+            <div className="mt-2 text-[13px] sm:text-[14px] text-muted2 leading-snug">{label}</div>
+          </div>
+        ))}
+      </section>
+
+      {canSeeApplications && <section className="mt-14">
+        <div className="flex items-baseline justify-between gap-4 pb-4 border-b border-white/20">
+          <h2 className="display text-[28px]">Recent decisions</h2>
+          <button type="button" onClick={() => go('applications', 'archive')} className="whitespace-nowrap font-bold text-[14px] underline underline-offset-[6px] decoration-white/30 hover:decoration-gold">Open the archive</button>
+        </div>
+        {archive?.length === 0 && <Empty>No applications have been decided yet.</Empty>}
+        <ul>
+          {archive?.slice(0, 4).map((a) => (
+            <li key={a.id} className="py-3.5 border-b border-white/10 grid grid-cols-[minmax(0,1fr)_auto] sm:grid-cols-[minmax(0,1fr)_110px_minmax(0,.8fr)_110px] gap-x-5 gap-y-1 items-baseline text-[14.5px]">
+              <span className="font-bold truncate">{a.fname} {a.lname}</span>
+              <Outcome status={a.status} />
+              <span className="text-muted2 truncate">{a.decided_by_name || 'Not recorded'}</span>
+              <span className="text-muted2 text-right">{a.decided_at ? formatDate(a.decided_at) : 'No date'}</span>
+            </li>
+          ))}
+        </ul>
+      </section>}
+    </>
+  )
+}
+
+function QueueItem({ kind, title, detail, when, onClick }) {
+  return (
+    <li className="border-b border-white/10">
+      <button type="button" onClick={onClick} className="group w-full text-left py-4 grid grid-cols-[minmax(0,1fr)_auto] sm:grid-cols-[180px_minmax(0,1fr)_auto] gap-x-5 gap-y-1 items-baseline hover:bg-white/[0.03]">
+        <span className="col-span-2 sm:col-span-1 text-[13.5px] text-muted2">{kind}</span>
+        <span className="min-w-0">
+          <span className="font-extrabold text-[16.5px] group-hover:text-gold">{title}</span>
+          <span className="block sm:inline sm:ml-3 text-[14.5px] text-muted">{detail}</span>
+        </span>
+        <span className="text-[13.5px] text-muted2 whitespace-nowrap">{when}</span>
+      </button>
+    </li>
   )
 }
 

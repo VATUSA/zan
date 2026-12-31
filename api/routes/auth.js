@@ -74,9 +74,11 @@ router.post('/callback', async (req, res) => {
     const vatusaData = await vatusaResponse.json()
 
     let isZanVisitor = false
+    let facility = null
 
     if (vatusaResponse.ok && vatusaData.data) {
       isZanVisitor = isVisitingZan(vatusaData.data)
+      facility = vatusaData.data.facility ?? null
       syncRolesFromVatusa(cid, vatusaData.data)
     } else {
       console.error('VATUSA lookup failed:', vatusaData)
@@ -94,6 +96,8 @@ router.post('/callback', async (req, res) => {
       // Short code (e.g. "S3"), matching dev-login below and what the site expects to display
       rating: userData.data.vatsim.rating.short,
       division: userData.data.vatsim.division.name,
+      // Home facility in VATUSA (e.g. "ZAN"), null if they aren't a VATUSA member
+      facility,
       zanRole,
       isZanVisitor,
     }
@@ -140,6 +144,7 @@ router.get('/dev-login/:cid', async (req, res) => {
       email: vatusaUser.email,
       rating: vatusaUser.rating_short,
       division: vatusaUser.facility,
+      facility: vatusaUser.facility ?? null,
       zanRole,
       isZanVisitor,
     }
@@ -176,6 +181,7 @@ router.get('/me', (req, res) => {
     email: session.email,
     rating: session.rating,
     division: session.division,
+    facility: session.facility ?? null,
     zanRole,
     isZanVisitor: session.isZanVisitor,
   })

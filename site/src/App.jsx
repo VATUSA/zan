@@ -3,12 +3,12 @@ import { AuthProvider } from './context/AuthContext'
 import ErrorBoundary from './components/ErrorBoundary'
 import Home from './pages/Home'
 import About from './pages/About'
-import RosterHome from './pages/RosterHome'
-import RosterVisiting from './pages/RosterVisiting'
+import Roster from './pages/Roster'
 import ApplyToVisit from './pages/ApplyToVisit'
 import Profile from './pages/Profile'
 import RosterMember from './pages/RosterMember'
 import RequireRole from './components/RequireRole'
+import { ANY_STAFF } from './utils/roles'
 import Staff from './pages/Staff'
 import Feedback from './pages/Feedback'
 import StaffDashboard from './pages/StaffDashboard'
@@ -28,9 +28,9 @@ function App() {
         <Routes>
           <Route path="/" element={<Home />} />
           <Route path="/about" element={<About />} />
-          <Route path="/roster" element={<RosterHome />} />
-          <Route path="/roster/home" element={<RosterHome />} />
-          <Route path="/roster/visiting" element={<RosterVisiting />} />
+          <Route path="/roster" element={<Roster membership="home" />} />
+          <Route path="/roster/home" element={<Roster membership="home" />} />
+          <Route path="/roster/visiting" element={<Roster membership="visit" />} />
           <Route path="/apply" element={<ApplyToVisit />} />
           <Route path="/profile" element={<Profile />} />
           <Route path="/staff" element={<Staff />} />
@@ -55,7 +55,7 @@ function App() {
           <Route
   path="/staff-dashboard"
   element={
-    <RequireRole role="TA">
+    <RequireRole role={ANY_STAFF}>
       <StaffDashboard />
     </RequireRole>
   }

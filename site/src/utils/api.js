@@ -12,3 +12,18 @@ export async function apiGet(path) {
   }
   return response.json()
 }
+
+// Sends a JSON body. Throws with the API's own error message, so it can be shown as is.
+export async function apiSend(method, path, body) {
+  const response = await fetch(`${API_URL}${path}`, {
+    method,
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body ?? {}),
+  })
+  const data = await response.json().catch(() => ({}))
+  if (!response.ok) throw new Error(data.error || `Request failed (${response.status})`)
+  return data
+}
+
+export const apiPut = (path, body) => apiSend('PUT', path, body)

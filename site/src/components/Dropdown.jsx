@@ -24,7 +24,7 @@ function Dropdown({ label, children, variant }) {
         aria-expanded={open}
         className={
           variant === 'badge'
-            ? 'flex items-center ml-2 rounded-xl hover:opacity-90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-gold'
+            ? 'flex items-center ml-2 rounded-[3px] hover:brightness-125 focus-visible:outline focus-visible:outline-2 focus-visible:outline-gold'
             : 'flex items-center gap-1.5 px-3.5 py-2 rounded-full text-muted hover:text-ink hover:bg-white/[0.07] text-[14.5px] font-semibold'
         }
       >

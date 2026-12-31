@@ -4,7 +4,7 @@ import {
   getAllEndorsements, getAllInitials, getAllRoles,
   getPendingApplications, getAllFeedback,
 } from '../db.js'
-import { getHighestRole } from '../utils/roles.js'
+import { ANY_STAFF, JUNIOR_STAFF, getHighestRole, hasMinimumRole } from '../utils/roles.js'
 
 const router = express.Router()
 
@@ -31,8 +31,8 @@ async function fetchMembers() {
   return cachedMembers
 }
 
-// Staff only (TA+): search roster members by name, CID or operating initials
-router.get('/users', requireRole('TA'), async (req, res) => {
+// Any staff member: search roster members by name, CID or operating initials
+router.get('/users', requireRole(ANY_STAFF), async (req, res) => {
   const q = String(req.query.q || '').trim().toLowerCase()
   if (q.length < 2) return res.json([])
 
@@ -67,8 +67,8 @@ router.get('/users', requireRole('TA'), async (req, res) => {
   }
 })
 
-// Staff only (TA+): headline numbers for the dashboard overview
-router.get('/stats', requireRole('TA'), async (req, res) => {
+// Any staff member: headline numbers for the dashboard overview
+router.get('/stats', requireRole(ANY_STAFF), async (req, res) => {
   try {
     const members = await fetchMembers()
     const allRoles = getAllRoles()
@@ -77,8 +77,11 @@ router.get('/stats', requireRole('TA'), async (req, res) => {
       homeMembers: members.filter((m) => m.membership === 'home').length,
       visitingMembers: members.filter((m) => m.membership === 'visit').length,
       staffCount: Object.keys(allRoles).length,
-      pendingApplications: getPendingApplications().length,
-      newFeedback: getAllFeedback().filter((f) => f.status === 'new').length,
+      // Training staff don't see applications, so they don't get the count either
+      ...(hasMinimumRole(req.user.zanRole, JUNIOR_STAFF) && {
+        pendingApplications: getPendingApplications().length,
+      }),
+      newFeedback: getAllFeedback().filter((f) => f.status === 'new' && f.controller_cid !== req.user.cid).length,
     })
   } catch (err) {
     console.error('Admin stats error:', err)

@@ -19,6 +19,8 @@
         },
         fontFamily: {
           mulish: ['Mulish', 'system-ui', 'sans-serif'],
+          display: ['"Archivo Variable"', 'Mulish', 'system-ui', 'sans-serif'],
+          mono: ['"IBM Plex Mono"', 'ui-monospace', 'SFMono-Regular', 'Menlo', 'monospace'],
         },
       },
     },

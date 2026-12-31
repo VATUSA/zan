@@ -18,6 +18,7 @@ import { seedInitialRoles } from './db.js'
 import { attachUser } from './middleware/auth.js'
 import adminRoutes from './routes/admin.js'
 import weatherRoutes from './routes/weather.js'
+import onlineRoutes from './routes/online.js'
 
 checkEnv()
 
@@ -44,8 +45,10 @@ app.set('trust proxy', trustProxyHops)
 // StrictMode in dev), so this needs real headroom.
 app.use(rateLimit({ windowMs: 15 * 60 * 1000, limit: 300, standardHeaders: true, legacyHeaders: false }))
 
-// Tighter limits on the routes that either cost money (VATUSA/VATSIM calls) or are the
-// natural target of brute-forcing/spam: auth, applications, and feedback submission.
+// Tighter limits on the requests that either cost something (VATUSA/VATSIM calls) or are the
+// natural target of brute-forcing/spam: logging in, applying, and submitting feedback. Mounted
+// on those paths only - the session check on every page load and the staff dashboard's own
+// requests use the baseline above, or a few refreshes would lock people out.
 const strictLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   limit: 20,
@@ -75,14 +78,18 @@ app.get('/', (req, res) => {
   res.send('ZAN RTAC API is running')
 })
 
-app.use('/api/auth', strictLimiter, authRoutes)
+app.use(['/api/auth/callback', '/api/auth/dev-login', '/api/apply/submit', '/api/apply/eligibility'], strictLimiter)
+app.post('/api/feedback', strictLimiter)
+
+app.use('/api/auth', authRoutes)
 app.use('/api/roster', rosterRoutes)
-app.use('/api/apply', strictLimiter, applyRoutes)
-app.use('/api/feedback', strictLimiter, feedbackRoutes)
+app.use('/api/apply', applyRoutes)
+app.use('/api/feedback', feedbackRoutes)
 app.use('/api/events', eventsRoutes)
 app.use('/api/files', filesRoutes)
 app.use('/api/admin', adminRoutes)
 app.use('/api/weather', weatherRoutes)
+app.use('/api/online', onlineRoutes)
 
 // Unmatched API routes get a JSON 404 instead of Express's default HTML page.
 app.use('/api', (req, res) => {

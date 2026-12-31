@@ -1,11 +1,16 @@
 import express from 'express'
 import {
   submitApplication,
+  getApplication,
   getPendingApplications,
-  updateApplicationStatus,
+  getArchivedApplications,
+  getLatestApplicationFor,
+  decideApplication,
+  reopenApplication,
   hasPendingApplication,
 } from '../db.js'
 import { requireRole } from '../middleware/auth.js'
+import { JUNIOR_STAFF } from '../utils/roles.js'
 import { parseCid } from '../utils/validate.js'
 import { evaluateEligibility, failedChecks } from '../utils/eligibility.js'
 
@@ -115,27 +120,70 @@ router.post('/submit', async (req, res) => {
   }
 })
 
-// Staff only - list of pending applications, for the staff dashboard
-router.get('/pending', requireRole('TA'), (req, res) => {
+// Your own latest application, or null if you've never applied
+router.get('/mine', (req, res) => {
+  if (!req.user) {
+    return res.status(401).json({ error: 'Must be logged in' })
+  }
+  res.json(getLatestApplicationFor(req.user.cid))
+})
+
+// Junior and senior staff can read applications, training staff can't. Only TA and above can
+// decide them (see below).
+router.get('/pending', requireRole(JUNIOR_STAFF), (req, res) => {
   res.json(getPendingApplications())
 })
 
-const APPLICATION_STATUSES = ['pending', 'approved', 'denied']
+// Every application that's already been accepted or declined
+router.get('/archive', requireRole(JUNIOR_STAFF), (req, res) => {
+  res.json(getArchivedApplications())
+})
 
-// Staff only - approve/deny an application
+const APPLICATION_STATUSES = ['pending', 'approved', 'denied']
+const MAX_NOTE_LENGTH = 1000
+
+// TA and above. 'approved' or 'denied' decides a pending application and archives it, recording
+// who did it and an optional note. 'pending' takes one back out of the archive.
 router.put('/:id/status', requireRole('TA'), (req, res) => {
-  const { status } = req.body
+  const { status, note } = req.body ?? {}
   if (!APPLICATION_STATUSES.includes(status)) {
     return res.status(400).json({ error: 'Invalid status' })
+  }
+  if (note !== undefined && note !== null && typeof note !== 'string') {
+    return res.status(400).json({ error: 'Invalid note' })
   }
   if (!/^[0-9]+$/.test(req.params.id)) {
     return res.status(400).json({ error: 'Invalid application id' })
   }
-  const changes = updateApplicationStatus(Number(req.params.id), status)
-  if (changes === 0) {
+
+  const id = Number(req.params.id)
+  const application = getApplication(id)
+  if (!application) {
     return res.status(404).json({ error: 'Application not found' })
   }
-  res.json({ success: true })
+
+  if (status === 'pending') {
+    // One open application per person, the same rule the apply page enforces.
+    if (application.status !== 'pending' && hasPendingApplication(application.cid)) {
+      return res.status(409).json({ error: 'This member already has another application waiting' })
+    }
+    if (!reopenApplication(id)) {
+      return res.status(409).json({ error: 'This application is already open' })
+    }
+    return res.json(getApplication(id))
+  }
+
+  const decided = decideApplication(id, {
+    status,
+    decidedBy: req.user.cid,
+    decidedByName: req.user.name,
+    note: note?.trim().slice(0, MAX_NOTE_LENGTH),
+  })
+  if (!decided) {
+    const by = application.decided_by_name ? ` by ${application.decided_by_name}` : ''
+    return res.status(409).json({ error: `This application was already decided${by}` })
+  }
+  res.json(getApplication(id))
 })
 
 export default router

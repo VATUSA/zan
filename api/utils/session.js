@@ -12,6 +12,7 @@ export function createSessionToken(user) {
       email: user.email,
       rating: user.rating,
       division: user.division,
+      facility: user.facility,
       isZanVisitor: user.isZanVisitor,
     },
     process.env.SESSION_SECRET,
